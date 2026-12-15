@@ -235,6 +235,10 @@
                 <div>
                     <label>Prompt del sistema (demo)</label>
                     <input id="sim_instructions" type="text" value="Eres Ariana, asistente medica amable. Responde en maximo 2 frases cortas y naturales en espanol.">
+                    <label style="display:flex;align-items:center;gap:8px;margin-top:10px;text-transform:none;font-size:12px;">
+                        <input id="sim_echo_guard" type="checkbox" checked style="width:auto;margin:0;">
+                        Pausar microfono mientras habla Ariana (evita eco sin audifonos)
+                    </label>
                     <div style="display:flex;gap:8px;margin-top:14px;">
                         <button type="button" id="simStartBtn" class="btn btn-primary" onclick="startSimulator()">Iniciar llamada de prueba</button>
                         <button type="button" id="simStopBtn" class="btn hidden" onclick="stopSimulator()">Colgar</button>
@@ -311,8 +315,12 @@
             const outLen = Math.max(1, Math.floor(floatSamples.length / ratio));
             const pcm = new Int16Array(outLen);
             for (let i = 0; i < outLen; i++) {
-                const idx = Math.min(floatSamples.length - 1, Math.floor(i * ratio));
-                const s = Math.max(-1, Math.min(1, floatSamples[idx]));
+                const start = Math.floor(i * ratio);
+                const end = Math.min(floatSamples.length, Math.max(start + 1, Math.floor((i + 1) * ratio)));
+                let acc = 0;
+                for (let j = start; j < end; j++) acc += floatSamples[j];
+                const avg = acc / (end - start);
+                const s = Math.max(-1, Math.min(1, avg));
                 pcm[i] = s < 0 ? s * 0x8000 : s * 0x7FFF;
             }
             const bytes = new Uint8Array(pcm.buffer);
@@ -387,6 +395,10 @@
                 simSilentGain.gain.value = 0;
                 simProcessor.onaudioprocess = (ev) => {
                     if (!simWs || simWs.readyState !== 1) return;
+                    const echoGuard = document.getElementById('sim_echo_guard')?.checked;
+                    if (echoGuard && simAudioCtx && simAudioCtx.currentTime < simNextPlayTime + 0.25) {
+                        return;
+                    }
                     const b64 = floatToPcm24Base64(ev.inputBuffer.getChannelData(0), simAudioCtx.sampleRate);
                     simWs.send(JSON.stringify({ type: 'input_audio_buffer.append', audio: b64 }));
                     simFramesSent += 1;
@@ -463,9 +475,11 @@
             document.getElementById('llm_badge').className = 'status-dot ' + (llmOk ? 'ok' : 'warn');
 
             const ttsProv = c.tts?.provider || 'elevenlabs';
+            const resolvedVoice = c.tts?.default_voice || (ttsProv === 'piper' ? 'es_MX-claude-high' : 'es_female_warm');
             document.getElementById('tts_provider').value = ttsProv;
             document.getElementById('tts_model').value = c.tts?.model || (ttsProv === 'piper' ? 'piper-es' : 'eleven_flash_v2_5');
-            document.getElementById('tts_default_voice').value = c.tts?.default_voice || (ttsProv === 'piper' ? 'es_MX-claude-high' : 'es_female_warm');
+            document.getElementById('tts_default_voice').value = resolvedVoice;
+            document.getElementById('sim_voice').value = resolvedVoice;
             const ttsLocal = ttsProv === 'piper' || ttsProv === 'local';
             const ttsOk = ttsLocal || c.tts?.elevenlabs_api_key_configured || c.tts?.cartesia_api_key_configured || (ttsProv === 'openai' && c.llm?.openai_api_key_configured);
             document.getElementById('tts_badge').textContent = ttsLocal ? 'Local ($0 CPU)' : (ttsOk ? 'Configurada' : 'Sin clave');

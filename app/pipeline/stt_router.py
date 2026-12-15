@@ -237,6 +237,26 @@ def _get_whisper_model(model_size: str, models_dir: Path | None = None) -> Any:
         return instance
 
 
+def filter_whisper_segments(segments: Any) -> str:
+    """Filter out low-confidence or high-no-speech-probability Whisper hallucinations."""
+    accepted: list[str] = []
+    for seg in segments:
+        txt = str(getattr(seg, "text", "") or "").strip()
+        if not txt:
+            continue
+        no_speech_prob = float(getattr(seg, "no_speech_prob", 0.0) or 0.0)
+        avg_logprob = float(getattr(seg, "avg_logprob", 0.0) or 0.0)
+        compression_ratio = float(getattr(seg, "compression_ratio", 1.0) or 1.0)
+        if no_speech_prob > 0.65:
+            continue
+        if avg_logprob < -1.15:
+            continue
+        if compression_ratio > 2.4:
+            continue
+        accepted.append(txt)
+    return " ".join(accepted).strip()
+
+
 def _transcribe_local_sync(
     pcm16_16k: bytes,
     model_size: str,
@@ -245,19 +265,23 @@ def _transcribe_local_sync(
 ) -> tuple[str, int]:
     started = time.monotonic()
     samples = np.frombuffer(pcm16_16k, dtype=np.int16).astype(np.float32) / 32768.0
-    if samples.size == 0:
+    if samples.size < 3200:
         return "", 1
     model = _get_whisper_model(model_size, models_dir=models_dir)
     iso_lang = (language or "es").split("-")[0].lower()
     segments, _ = model.transcribe(
         samples,
         language=iso_lang or "es",
-        beam_size=1,
+        beam_size=2,
         best_of=1,
-        vad_filter=False,
+        temperature=0.0,
+        vad_filter=True,
+        vad_parameters={"min_silence_duration_ms": 250},
         condition_on_previous_text=False,
+        no_speech_threshold=0.6,
+        log_prob_threshold=-1.0,
     )
-    text = " ".join(str(seg.text or "").strip() for seg in segments if str(seg.text or "").strip()).strip()
+    text = filter_whisper_segments(segments)
     elapsed_ms = max(1, int((time.monotonic() - started) * 1000))
     return text, elapsed_ms
 

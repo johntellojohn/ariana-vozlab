@@ -92,6 +92,8 @@ class VoicePipelineSession:
         self.stt_live: Optional[DeepgramLiveStt] = None
         self.history: list[dict[str, Any]] = []
         self._active_response_task: Optional[asyncio.Task[None]] = None
+        self._stt_queue: asyncio.Queue[Optional[bytes]] = asyncio.Queue()
+        self._stt_worker_task: Optional[asyncio.Task[None]] = None
         self._turn_lock = asyncio.Lock()
         self._closed = False
         self._last_stt_ms = 0
@@ -227,24 +229,48 @@ class VoicePipelineSession:
             await self.stt_live.send_pcm16_16k(pcm16)
             return
 
-        # Segmented transcription when Deepgram Live is not active (Local Faster-Whisper or OpenAI fallback).
+        # Queue segmented transcription off the WS receive loop so audio frames never back up.
         if vad_res.speech_ended and vad_res.speech_audio:
-            cfg = self.config_store.get_all()
-            stt_cfg = cfg.get("stt", {})
-            stt_provider = str(stt_cfg.get("provider", "deepgram")).strip().lower()
-            if stt_provider in ("local", "faster-whisper", "whisper"):
-                try:
-                    text, stt_ms = await transcribe_segment_local(
-                        pcm16_16k=vad_res.speech_audio,
-                        model_size=str(stt_cfg.get("model", "base")),
-                        language=self.language,
-                    )
-                    if text:
-                        await self._handle_user_transcript(text, stt_ms)
-                except Exception as exc:
-                    await self._handle_pipeline_error(f"Error en STT local (Faster-Whisper): {exc}")
-                return
+            self._ensure_stt_worker()
+            await self._stt_queue.put(vad_res.speech_audio)
 
+    def _ensure_stt_worker(self) -> None:
+        if self._stt_worker_task is None or self._stt_worker_task.done():
+            self._stt_worker_task = asyncio.create_task(self._stt_worker_loop())
+
+    async def _stt_worker_loop(self) -> None:
+        try:
+            while not self._closed:
+                speech_audio = await self._stt_queue.get()
+                if speech_audio is None or self._closed:
+                    self._stt_queue.task_done()
+                    break
+                try:
+                    await self._transcribe_and_dispatch(speech_audio)
+                finally:
+                    self._stt_queue.task_done()
+        except asyncio.CancelledError:
+            return
+
+    async def _transcribe_and_dispatch(self, speech_audio: bytes) -> None:
+        cfg = self.config_store.get_all()
+        stt_cfg = cfg.get("stt", {})
+        stt_provider = str(stt_cfg.get("provider", "deepgram")).strip().lower()
+        text = ""
+        stt_ms = 0
+
+        if stt_provider in ("local", "faster-whisper", "whisper"):
+            try:
+                text, stt_ms = await transcribe_segment_local(
+                    pcm16_16k=speech_audio,
+                    model_size=str(stt_cfg.get("model", "base")),
+                    language=self.language,
+                )
+            except Exception as exc:
+                if not self._closed:
+                    await self._handle_pipeline_error(f"Error en STT local (Faster-Whisper): {type(exc).__name__}: {exc}")
+                return
+        else:
             openai_key = str(cfg.get("llm", {}).get("openai_api_key", "")).strip()
             if not openai_key and (self.llm_provider == "openai" and self.llm_api_key):
                 openai_key = self.llm_api_key
@@ -254,13 +280,16 @@ class VoicePipelineSession:
             try:
                 text, stt_ms = await transcribe_segment_openai(
                     api_key=openai_key,
-                    pcm16_16k=vad_res.speech_audio,
+                    pcm16_16k=speech_audio,
                     language=self.language,
                 )
-                if text:
-                    await self._handle_user_transcript(text, stt_ms)
             except Exception as exc:
-                await self._handle_pipeline_error(f"Error en STT fallback: {exc}")
+                if not self._closed:
+                    await self._handle_pipeline_error(f"Error en STT fallback: {type(exc).__name__}: {exc}")
+                return
+
+        if text and not self._closed:
+            await self._handle_user_transcript(text, stt_ms)
 
     async def _handle_speech_started(self) -> None:
         if self.barge_in_enabled:
@@ -482,6 +511,14 @@ class VoicePipelineSession:
 
     async def close(self) -> None:
         self._closed = True
+        if self._stt_worker_task and not self._stt_worker_task.done():
+            self._stt_worker_task.cancel()
+            try:
+                await self._stt_worker_task
+            except asyncio.CancelledError:
+                pass
+            except Exception:
+                pass
         await self.cancel_active_response()
         if self.stt_live:
             await self.stt_live.close()

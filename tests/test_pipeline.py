@@ -281,3 +281,25 @@ def test_silero_vad_v5_uses_context_and_summary_ignores_session_duration(tmp_pat
     store.record(request_type="ws_web_end", status="ok", total_ms=600000)
     store.record(request_type="voice_turn", status="ok", total_ms=950)
     assert store.metrics_summary()["avg_total_ms"] == 950
+
+
+def test_whisper_hallucination_filter_and_sustained_vad_speech_started() -> None:
+    from types import SimpleNamespace
+    from app.pipeline.stt_router import filter_whisper_segments
+
+    kept = filter_whisper_segments(
+        [
+            SimpleNamespace(text="¡Déctrico!", no_speech_prob=0.82, avg_logprob=-0.7, compression_ratio=1.1),
+            SimpleNamespace(text="de esta presentación", no_speech_prob=0.35, avg_logprob=-1.5, compression_ratio=1.2),
+            SimpleNamespace(text="Quiero agendar una cita", no_speech_prob=0.12, avg_logprob=-0.35, compression_ratio=1.1),
+        ]
+    )
+    assert kept == "Quiero agendar una cita"
+
+    vad = SileroOrRmsVad(threshold=0.5, min_silence_ms=160, rms_fallback_threshold=0.01)
+    loud = (np.full(512, 8500, dtype=np.int16)).tobytes()
+    # Single 32ms frame should not trigger barge-in speech_started
+    assert vad.process_pcm16_16k(loud).speech_started is False
+    assert vad.process_pcm16_16k(loud).speech_started is False
+    # 3rd consecutive voiced frame (~96ms) triggers sustained speech_started
+    assert vad.process_pcm16_16k(loud).speech_started is True

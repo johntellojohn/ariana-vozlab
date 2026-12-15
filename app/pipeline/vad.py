@@ -45,9 +45,9 @@ class SileroOrRmsVad:
         self._pending = bytearray()
         self._speech_buffer = bytearray()
         self._in_speech = False
+        self._voiced_frames = 0
         self._silence_ms = 0.0
         self._speech_ms = 0.0
-
         self._ort_session: Optional[object] = None
         self._ort_state = np.zeros((2, 1, 128), dtype=np.float32)
         self._ort_context = np.zeros((1, 64), dtype=np.float32)
@@ -78,6 +78,7 @@ class SileroOrRmsVad:
         self._speech_buffer.clear()
         self._pre_roll.clear()
         self._in_speech = False
+        self._voiced_frames = 0
         self._silence_ms = 0.0
         self._speech_ms = 0.0
         self._ort_state = np.zeros((2, 1, 128), dtype=np.float32)
@@ -121,24 +122,30 @@ class SileroOrRmsVad:
             voiced = prob >= self.threshold
 
             if voiced:
+                self._voiced_frames += 1
+                self._silence_ms = 0.0
                 if not self._in_speech:
-                    self._in_speech = True
-                    self._silence_ms = 0.0
-                    self._speech_ms = frame_ms
-                    self._speech_buffer.clear()
-                    for prev_frame in self._pre_roll:
-                        self._speech_buffer.extend(prev_frame)
-                    self._pre_roll.clear()
-                    result.speech_started = True
+                    self._pre_roll.append(frame)
+                    if len(self._pre_roll) > 6:
+                        self._pre_roll.pop(0)
+                    # Require 3 consecutive voiced frames (~96ms) before committing speech_started / barge-in.
+                    if self._voiced_frames >= 3:
+                        self._in_speech = True
+                        self._speech_ms = self._voiced_frames * frame_ms
+                        self._speech_buffer.clear()
+                        for prev_frame in self._pre_roll:
+                            self._speech_buffer.extend(prev_frame)
+                        self._pre_roll.clear()
+                        result.speech_started = True
                 else:
-                    self._silence_ms = 0.0
                     self._speech_ms += frame_ms
-                self._speech_buffer.extend(frame)
+                    self._speech_buffer.extend(frame)
             elif self._in_speech:
+                self._voiced_frames = 0
                 self._speech_buffer.extend(frame)
                 self._silence_ms += frame_ms
                 if self._silence_ms >= self.min_silence_ms:
-                    if self._speech_ms >= 180.0:
+                    if self._speech_ms >= 224.0:
                         result.speech_ended = True
                         result.speech_audio = bytes(self._speech_buffer)
                     self._in_speech = False
@@ -146,8 +153,9 @@ class SileroOrRmsVad:
                     self._speech_ms = 0.0
                     self._speech_buffer.clear()
             else:
+                self._voiced_frames = 0
                 self._pre_roll.append(frame)
-                if len(self._pre_roll) > 3:
+                if len(self._pre_roll) > 4:
                     self._pre_roll.pop(0)
 
         result.is_speaking = self._in_speech

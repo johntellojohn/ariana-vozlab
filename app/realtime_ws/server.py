@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import time
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect, status
+from starlette.websockets import WebSocketState
 
 from app.auth.admin_auth import (
     SESSION_COOKIE_NAME,
@@ -26,7 +27,12 @@ async def _handle_realtime_ws(websocket: WebSocket, *, is_web_demo: bool) -> Non
     requested_model = websocket.query_params.get("model", "vozlab-es-rapido")
 
     async def emit(event: dict) -> None:
-        await websocket.send_json(event)
+        if websocket.client_state != WebSocketState.CONNECTED:
+            return
+        try:
+            await websocket.send_json(event)
+        except (WebSocketDisconnect, RuntimeError):
+            return
 
     pipeline = VoicePipelineSession(
         config_store=config_store,
