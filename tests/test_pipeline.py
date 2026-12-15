@@ -177,3 +177,71 @@ def test_tts_preview_endpoint_returns_base64_wav(tmp_path: Path) -> None:
     assert body["ok"] is True
     assert body["mime_type"] == "audio/wav"
     assert base64.b64decode(body["audio_base64"]) == fake_wav
+
+
+def test_local_mode_zero_cost_config_voices_and_eva_key_forwarding(tmp_path: Path) -> None:
+    from app.pipeline.stt_router import normalize_whisper_model
+    from app.pipeline.tts_router import StreamingTtsRouter, resolve_voice_id
+
+    assert normalize_whisper_model("nova-3") == "base"
+    assert normalize_whisper_model("small") == "small"
+    assert resolve_voice_id("piper", "es_female_warm") == "es_MX-claude-high"
+    assert resolve_voice_id("piper", "es_AR-daniela-high") == "es_AR-daniela-high"
+
+    settings = Settings(
+        app_env="test",
+        data_dir=tmp_path,
+        admin_bootstrap_user="admin",
+        admin_bootstrap_password="secret_password",
+    )
+    app = create_app(settings)
+    app.state.config_store.update_operational_config(
+        {
+            "stt": {"provider": "local", "model": "base", "language": "es-419"},
+            "tts": {"provider": "piper", "model": "piper-es", "default_voice": "es_MX-claude-high"},
+        }
+    )
+    token = app.state.config_store.get_bearer_token()
+    client = TestClient(app)
+
+    health_res = client.get("/api/health")
+    assert health_res.status_code == 200
+    assert health_res.json()["providers"]["stt"] == "local"
+    assert health_res.json()["providers"]["stt_configured"] is True
+    assert health_res.json()["providers"]["tts_local_ready"] is True
+
+    voices_res = client.get("/api/voices", headers={"Authorization": f"Bearer {token}"})
+    assert voices_res.status_code == 200
+    assert voices_res.json()["tts_provider"] == "piper"
+    assert any(v["id"] == "es_MX-claude-high" for v in voices_res.json()["voices"])
+
+    tts_router = StreamingTtsRouter(app.state.config_store.get_all())
+    assert tts_router.active_provider() == "piper"
+
+    # Verify EVA-forwarded LLM key/base_url works even without /admin LLM key configured
+    async def check_forwarded_key() -> None:
+        session = VoicePipelineSession(
+            config_store=app.state.config_store,
+            request_store=app.state.request_store,
+            emit=AsyncMock(),
+        )
+        await session.apply_session_update(
+            {
+                "tenant": "sigcrm_test",
+                "agent_id": 9,
+                "call_id": "call-eva-key",
+                "text_llm": {
+                    "provider": "deepseek",
+                    "model": "deepseek-chat",
+                    "api_key": "sk-from-eva-runtime",
+                    "base_url": "https://api.deepseek.com/v1",
+                },
+            }
+        )
+        router = session._resolve_llm_router(app.state.config_store.get_all())
+        assert router.provider == "deepseek"
+        assert router.model == "deepseek-chat"
+        assert str(router.client.base_url).rstrip("/") == "https://api.deepseek.com/v1"
+        await session.close()
+
+    asyncio.run(check_forwarded_key())

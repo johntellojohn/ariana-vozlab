@@ -54,11 +54,29 @@ def normalize_chat_tools(tools: list[dict[str, Any]] | None) -> list[dict[str, A
 class StreamingLlmRouter:
     """Streams Chat Completions tokens from OpenAI or DeepSeek."""
 
-    def __init__(self, *, provider: str, model: str, api_key: str) -> None:
+    def __init__(
+        self,
+        *,
+        provider: str,
+        model: str,
+        api_key: str,
+        base_url: str | None = None,
+    ) -> None:
         self.provider = (provider or "openai").strip().lower()
         self.model = (model or "gpt-4o-mini").strip()
-        base_url = "https://api.deepseek.com/v1" if self.provider == "deepseek" else None
-        self.client = AsyncOpenAI(api_key=api_key, base_url=base_url)
+        resolved_base = self._normalize_base_url(base_url, self.provider)
+        self.client = AsyncOpenAI(api_key=api_key, base_url=resolved_base)
+
+    @staticmethod
+    def _normalize_base_url(base_url: str | None, provider: str) -> str | None:
+        clean = (base_url or "").strip().rstrip("/")
+        if clean:
+            for suffix in ("/chat/completions", "/embeddings"):
+                if clean.endswith(suffix):
+                    clean = clean[: -len(suffix)]
+                    break
+            return clean.rstrip("/") or None
+        return "https://api.deepseek.com/v1" if provider == "deepseek" else None
 
     async def stream_turn(
         self,

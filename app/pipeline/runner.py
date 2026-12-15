@@ -11,7 +11,11 @@ from typing import Any, Awaitable, Callable, Optional
 
 from app.pipeline.audio_utils import SentenceStreamBuffer, resample_pcm16
 from app.pipeline.llm_router import StreamingLlmRouter
-from app.pipeline.stt_router import DeepgramLiveStt, transcribe_segment_openai
+from app.pipeline.stt_router import (
+    DeepgramLiveStt,
+    transcribe_segment_local,
+    transcribe_segment_openai,
+)
 from app.pipeline.tts_router import StreamingTtsRouter
 from app.pipeline.vad import SileroOrRmsVad
 from app.realtime_ws.protocol import (
@@ -77,6 +81,8 @@ class VoicePipelineSession:
 
         self.llm_provider = str(llm_cfg.get("provider", "openai"))
         self.llm_model = str(llm_cfg.get("model", "gpt-4o-mini"))
+        self.llm_api_key = ""
+        self.llm_base_url = ""
         self.barge_in_enabled = bool(latency_cfg.get("barge_in_enabled", True))
 
         self.vad = SileroOrRmsVad(
@@ -95,17 +101,29 @@ class VoicePipelineSession:
         llm_cfg = cfg.get("llm", {})
         provider = (self.llm_provider or str(llm_cfg.get("provider", "openai"))).strip().lower()
         model = (self.llm_model or str(llm_cfg.get("model", "gpt-4o-mini"))).strip()
+        session_key = (self.llm_api_key or "").strip()
+        session_base = (self.llm_base_url or "").strip() or None
 
         if provider == "deepseek":
-            api_key = str(llm_cfg.get("deepseek_api_key", "")).strip()
+            api_key = session_key or str(llm_cfg.get("deepseek_api_key", "")).strip()
             if not api_key:
-                raise RuntimeError("DeepSeek API Key no configurada en /admin.")
-            return StreamingLlmRouter(provider="deepseek", model=model, api_key=api_key)
+                raise RuntimeError("DeepSeek API Key no configurada (ni en EVA ni en /admin).")
+            return StreamingLlmRouter(
+                provider="deepseek",
+                model=model,
+                api_key=api_key,
+                base_url=session_base,
+            )
 
-        api_key = str(llm_cfg.get("openai_api_key", "")).strip()
+        api_key = session_key or str(llm_cfg.get("openai_api_key", "")).strip()
         if not api_key:
-            raise RuntimeError("OpenAI API Key no configurada en /admin.")
-        return StreamingLlmRouter(provider="openai", model=model, api_key=api_key)
+            raise RuntimeError("OpenAI API Key no configurada (ni en EVA ni en /admin).")
+        return StreamingLlmRouter(
+            provider="openai",
+            model=model,
+            api_key=api_key,
+            base_url=session_base,
+        )
 
     async def apply_session_update(self, session_cfg: dict[str, Any]) -> None:
         cfg = self.config_store.get_all()
@@ -136,11 +154,15 @@ class VoicePipelineSession:
             self.language = str(in_transcription["language"])
 
         text_llm = session_cfg.get("text_llm") or {}
-        if isinstance(text_llm, dict):
+        if isinstance(text_llm, dict) and text_llm:
             if text_llm.get("provider"):
                 self.llm_provider = str(text_llm["provider"]).lower()
             if text_llm.get("model"):
                 self.llm_model = str(text_llm["model"])
+            if text_llm.get("api_key"):
+                self.llm_api_key = str(text_llm["api_key"]).strip()
+            if text_llm.get("base_url"):
+                self.llm_base_url = str(text_llm["base_url"]).strip()
         else:
             self.llm_provider = str(llm_cfg.get("provider", "openai")).lower()
             self.llm_model = str(llm_cfg.get("model", "gpt-4o-mini"))
@@ -205,12 +227,29 @@ class VoicePipelineSession:
             await self.stt_live.send_pcm16_16k(pcm16)
             return
 
-        # Segmented OpenAI transcription fallback if Deepgram is not active.
+        # Segmented transcription when Deepgram Live is not active (Local Faster-Whisper or OpenAI fallback).
         if vad_res.speech_ended and vad_res.speech_audio:
             cfg = self.config_store.get_all()
+            stt_cfg = cfg.get("stt", {})
+            stt_provider = str(stt_cfg.get("provider", "deepgram")).strip().lower()
+            if stt_provider in ("local", "faster-whisper", "whisper"):
+                try:
+                    text, stt_ms = await transcribe_segment_local(
+                        pcm16_16k=vad_res.speech_audio,
+                        model_size=str(stt_cfg.get("model", "base")),
+                        language=self.language,
+                    )
+                    if text:
+                        await self._handle_user_transcript(text, stt_ms)
+                except Exception as exc:
+                    await self._handle_pipeline_error(f"Error en STT local (Faster-Whisper): {exc}")
+                return
+
             openai_key = str(cfg.get("llm", {}).get("openai_api_key", "")).strip()
+            if not openai_key and (self.llm_provider == "openai" and self.llm_api_key):
+                openai_key = self.llm_api_key
             if not openai_key:
-                await self._handle_pipeline_error("Falta Deepgram API Key u OpenAI API Key para transcribir audio.")
+                await self._handle_pipeline_error("Falta Deepgram API Key, modo Local o OpenAI API Key para transcribir audio.")
                 return
             try:
                 text, stt_ms = await transcribe_segment_openai(

@@ -27,24 +27,34 @@ flowchart LR
     Ast -->|"Provider = ARIANA_VOZLAB (WS PCM)"| VL
     Demo["Navegador Web / Panel Demo"] -->|"WS Audio"| VL
 
-    VL -->|"STT Streaming WS"| STT["Deepgram Nova-3"]
-    VL -->|"LLM Text Streaming"| LLM["OpenAI gpt-4o-mini / gpt-4.1-mini / DeepSeek"]
-    VL -->|"TTS Streaming WS"| TTS["ElevenLabs Flash v2.5 / Cartesia / OpenAI TTS"]
+    VL -->|"STT (Cloud o Local $0)"| STT["Deepgram Nova-3 / Faster-Whisper Local ($0)"]
+    VL -->|"LLM Text Streaming"| LLM["OpenAI gpt-4o-mini / DeepSeek (clave desde EVA o /admin)"]
+    VL -->|"TTS (Cloud o Local $0)"| TTS["ElevenLabs / Cartesia / Piper TTS Local ($0)"]
     VL -->|"Tool calls HTTP"| EVA_Tools["EVA /api/voice-agent/tools/*"]
     Voice -->|"Eventos / Uso"| EVA_Events["EVA /api/voice-calls/events"]
     Ast -->|"Eventos / Uso"| EVA_Events
 ```
 
-### Por qué este diseño es rápido (adiós a los 3–4 segundos de espera)
-El antiguo modo por turnos (`CallSession`) demoraba porque esperaba el silencio completo, subía un WAV entero al STT, esperaba el texto entero del LLM y convertía un MP3 entero con `ffmpeg`. **`ariana-vozlab` elimina las 3 esperas mediante streaming por WebSocket:**
+### Modos operativos disponibles (escalable sin romper el diseño)
+El mismo pipeline WebSocket soporta 3 modos configurables desde `/admin` según tu prioridad de **velocidad vs. costo**:
 
-| Etapa | Tecnología recomendada | Presupuesto de latencia |
+| Modo | STT (Voz→Texto) | LLM (Cerebro) | TTS (Texto→Voz) | Latencia estimada (14 vCPU sin GPU) | Costo de voz aprox. |
+|---|---|---|---|---|---|
+| **100% Local Sin Costo de Voz ($0)** | **Faster-Whisper** (`base` / `small` `int8` en CPU) | **EVA LLM** (`deepseek-chat` / `gpt-4o-mini`) | **Piper TTS** (`es_MX-claude-high` en CPU) | ~1.0 – 1.6 s | **$0 en voz** (solo tokens texto) |
+| **Híbrido Ultra Económico** | **Deepgram Nova-3** (streaming en vivo) | **EVA LLM** (`deepseek-chat` / `gpt-4o-mini`) | **Piper TTS** (`$0` en CPU) | ~0.8 – 1.1 s | ~$0.0043/min (solo STT) |
+| **Cloud Baja Latencia** | **Deepgram Nova-3** | **EVA LLM** (`gpt-4o-mini` / `deepseek-chat`) | **ElevenLabs Flash v2.5** / **Cartesia** | ~0.75 – 1.05 s | ~$0.02 – $0.035/min |
+
+> **Nota de claves LLM sin duplicar:** Cuando la llamada entra desde **EVA**, `CallVoiceProfileService` envía automáticamente dentro de `session.update.text_llm` el proveedor, modelo, `base_url` y `api_key` del agente (por HTTPS + Bearer token). En `/admin` solo necesitas cargar clave de LLM si vas a usar el **Simulador Voz (Mic)** sin pasar por EVA.
+
+### Por qué este diseño es rápido (adiós a los 3–4 segundos de espera)
+El antiguo modo por turnos (`CallSession`) demoraba porque esperaba el silencio completo, subía un WAV entero al STT, esperaba el texto entero del LLM y convertía un MP3 entero con `ffmpeg`. **`ariana-vozlab` elimina conversiones MP3/WAV bloqueantes mediante PCM directo:**
+
+| Etapa | Tecnología configurable | Presupuesto de latencia |
 |---|---|---|
 | Detección fin de turno (VAD) | **Silero VAD** (ONNX local en CPU) + corte rápido al interrumpir (*barge-in*) | ~250–350 ms |
-| Voz a Texto (STT) | **Deepgram Nova-3** WebSocket streaming (`es-419` / `es`, excelente en cédulas y números) | ~150–250 ms |
-| Razonamiento (LLM) | **Streaming de tokens** (`gpt-4o-mini`, `gpt-4.1-mini`, `deepseek-chat`, etc.) enviando por frases | ~250–450 ms al primer corte de frase |
-| Texto a Voz (TTS) | **ElevenLabs Flash v2.5** o **Cartesia Sonic** WebSocket streaming (PCM directo sin `ffmpeg`) | ~100–200 ms al primer chunk PCM |
-| **Total al primer sonido** | **Pipeline Streaming encadenado** | **~750–1050 ms** (en llamadas sin tool externa) |
+| Voz a Texto (STT) | **Deepgram Nova-3** (streaming) o **Faster-Whisper Local (`int8`)** ($0) | ~150–250 ms (Cloud) / ~350–700 ms (CPU local) |
+| Razonamiento (LLM) | **Streaming de tokens** (`gpt-4o-mini`, `deepseek-chat`, etc.) enviando por frases | ~250–450 ms al primer corte de frase |
+| Texto a Voz (TTS) | **Piper TTS Local ($0)** o **ElevenLabs Flash v2.5 / Cartesia** (PCM directo sin `ffmpeg`) | ~100–250 ms al primer chunk PCM |
 
 > **Regla de infraestructura:** Alojar `ariana-vozlab` en la **misma región que EVA (`us-east` / EE.UU. Este)** para mantener <15 ms de latencia de red hacia OpenAI/Deepgram/ElevenLabs y hacia EVA.
 

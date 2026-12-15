@@ -137,17 +137,22 @@
                 <div>
                     <h4>STT (Voz a Texto Streaming) <span id="stt_badge" class="status-dot"></span></h4>
                     <label>Proveedor STT</label>
-                    <select id="stt_provider"><option value="deepgram">Deepgram</option></select>
+                    <select id="stt_provider" onchange="onSttProviderChange()">
+                        <option value="deepgram">Deepgram Nova-3 (Cloud Streaming)</option>
+                        <option value="local">Faster-Whisper Local ($0 sin API)</option>
+                        <option value="openai">OpenAI (Whisper API)</option>
+                    </select>
                     <label>Modelo STT</label>
-                    <input id="stt_model" type="text" placeholder="nova-3">
+                    <input id="stt_model" type="text" placeholder="nova-3 (o tiny / base / small en Local)">
                     <label>Idioma STT</label>
                     <input id="stt_language" type="text" placeholder="es-419">
-                    <label>API Key Deepgram (dejar vacio para conservar actual)</label>
-                    <input id="stt_api_key" type="password" placeholder="Nueva API Key">
+                    <label>API Key Deepgram (opcional si usas Modo Local)</label>
+                    <input id="stt_api_key" type="password" placeholder="Nueva API Key (no requerida en Local)">
                 </div>
 
                 <div>
                     <h4>LLM Texto (Cerebro) <span id="llm_badge" class="status-dot"></span></h4>
+                    <p style="font-size:11px;color:var(--muted);margin:0 0 8px;">Las llamadas desde EVA envian automaticamente la API Key del agente. Configurala aqui solo para el Simulador Web o respaldo.</p>
                     <label>Proveedor LLM por defecto</label>
                     <select id="llm_provider">
                         <option value="openai">OpenAI</option>
@@ -164,18 +169,20 @@
                 <div>
                     <h4>TTS (Texto a Voz Streaming) <span id="tts_badge" class="status-dot"></span></h4>
                     <label>Proveedor TTS</label>
-                    <select id="tts_provider">
-                        <option value="elevenlabs">ElevenLabs Flash v2.5</option>
-                        <option value="cartesia">Cartesia Sonic</option>
+                    <select id="tts_provider" onchange="onTtsProviderChange()">
+                        <option value="elevenlabs">ElevenLabs Flash v2.5 (Cloud)</option>
+                        <option value="cartesia">Cartesia Sonic (Cloud)</option>
+                        <option value="piper">Piper TTS Local ($0 CPU)</option>
+                        <option value="openai">OpenAI TTS (gpt-4o-mini-tts)</option>
                     </select>
                     <label>Modelo TTS</label>
-                    <input id="tts_model" type="text" placeholder="eleven_flash_v2_5">
+                    <input id="tts_model" type="text" placeholder="eleven_flash_v2_5 (o piper-es)">
                     <label>Voz por defecto</label>
-                    <input id="tts_default_voice" type="text" placeholder="es_female_warm">
+                    <input id="tts_default_voice" type="text" placeholder="es_MX-claude-high / es_female_warm">
                     <label>ElevenLabs API Key (dejar vacio para conservar)</label>
-                    <input id="elevenlabs_api_key" type="password" placeholder="Nueva API Key">
+                    <input id="elevenlabs_api_key" type="password" placeholder="Nueva API Key (no requerida en Piper Local)">
                     <label>Cartesia API Key (dejar vacio para conservar)</label>
-                    <input id="cartesia_api_key" type="password" placeholder="Nueva API Key">
+                    <input id="cartesia_api_key" type="password" placeholder="Nueva API Key (no requerida en Piper Local)">
                 </div>
             </div>
             <div style="margin-top:16px;">
@@ -409,24 +416,58 @@
             document.getElementById('vad_min_silence_ms').value = c.latency?.vad_min_silence_ms ?? 300;
             document.getElementById('barge_in_enabled').value = String(c.latency?.barge_in_enabled ?? true);
 
-            document.getElementById('stt_provider').value = c.stt?.provider || 'deepgram';
-            document.getElementById('stt_model').value = c.stt?.model || 'nova-3';
+            const sttProv = c.stt?.provider || 'deepgram';
+            document.getElementById('stt_provider').value = sttProv;
+            document.getElementById('stt_model').value = c.stt?.model || (sttProv === 'local' ? 'base' : 'nova-3');
             document.getElementById('stt_language').value = c.stt?.language || 'es-419';
-            document.getElementById('stt_badge').textContent = c.stt?.api_key_configured ? 'Configurada (' + c.stt.api_key_masked + ')' : 'Sin clave';
-            document.getElementById('stt_badge').className = 'status-dot ' + (c.stt?.api_key_configured ? 'ok' : 'warn');
+            const sttLocal = sttProv === 'local';
+            document.getElementById('stt_badge').textContent = sttLocal
+                ? 'Local ($0 sin clave)'
+                : (c.stt?.api_key_configured ? 'Configurada (' + c.stt.api_key_masked + ')' : 'Sin clave');
+            document.getElementById('stt_badge').className = 'status-dot ' + ((sttLocal || c.stt?.api_key_configured) ? 'ok' : 'warn');
 
             document.getElementById('llm_provider').value = c.llm?.provider || 'openai';
             document.getElementById('llm_model').value = c.llm?.model || 'gpt-4o-mini';
             const llmOk = c.llm?.openai_api_key_configured || c.llm?.deepseek_api_key_configured;
-            document.getElementById('llm_badge').textContent = llmOk ? 'Configurada' : 'Sin clave';
+            document.getElementById('llm_badge').textContent = llmOk ? 'Configurada' : 'Opcional (EVA envia clave)';
             document.getElementById('llm_badge').className = 'status-dot ' + (llmOk ? 'ok' : 'warn');
 
-            document.getElementById('tts_provider').value = c.tts?.provider || 'elevenlabs';
-            document.getElementById('tts_model').value = c.tts?.model || 'eleven_flash_v2_5';
-            document.getElementById('tts_default_voice').value = c.tts?.default_voice || 'es_female_warm';
-            const ttsOk = c.tts?.elevenlabs_api_key_configured || c.tts?.cartesia_api_key_configured;
-            document.getElementById('tts_badge').textContent = ttsOk ? 'Configurada' : 'Sin clave';
+            const ttsProv = c.tts?.provider || 'elevenlabs';
+            document.getElementById('tts_provider').value = ttsProv;
+            document.getElementById('tts_model').value = c.tts?.model || (ttsProv === 'piper' ? 'piper-es' : 'eleven_flash_v2_5');
+            document.getElementById('tts_default_voice').value = c.tts?.default_voice || (ttsProv === 'piper' ? 'es_MX-claude-high' : 'es_female_warm');
+            const ttsLocal = ttsProv === 'piper' || ttsProv === 'local';
+            const ttsOk = ttsLocal || c.tts?.elevenlabs_api_key_configured || c.tts?.cartesia_api_key_configured || (ttsProv === 'openai' && c.llm?.openai_api_key_configured);
+            document.getElementById('tts_badge').textContent = ttsLocal ? 'Local ($0 CPU)' : (ttsOk ? 'Configurada' : 'Sin clave');
             document.getElementById('tts_badge').className = 'status-dot ' + (ttsOk ? 'ok' : 'warn');
+        }
+
+        function onSttProviderChange() {
+            const p = document.getElementById('stt_provider').value;
+            const m = document.getElementById('stt_model');
+            if (p === 'local' && (m.value === 'nova-3' || !m.value)) m.value = 'base';
+            if (p === 'deepgram' && (m.value === 'base' || m.value === 'small' || m.value === 'tiny' || !m.value)) m.value = 'nova-3';
+            if (p === 'openai' && (m.value === 'nova-3' || m.value === 'base' || !m.value)) m.value = 'gpt-4o-mini-transcribe';
+        }
+
+        function onTtsProviderChange() {
+            const p = document.getElementById('tts_provider').value;
+            const m = document.getElementById('tts_model');
+            const v = document.getElementById('tts_default_voice');
+            if (p === 'piper') {
+                m.value = 'piper-es';
+                if (!v.value || !v.value.startsWith('es_')) v.value = 'es_MX-claude-high';
+                document.getElementById('sim_voice').value = v.value;
+            } else if (p === 'elevenlabs') {
+                if (m.value === 'piper-es' || m.value === 'gpt-4o-mini-tts' || !m.value) m.value = 'eleven_flash_v2_5';
+                if (!v.value || v.value.includes('-high') || v.value.includes('-medium')) v.value = 'es_female_warm';
+            } else if (p === 'cartesia') {
+                m.value = 'sonic-2';
+                v.value = 'cartesia_es_female';
+            } else if (p === 'openai') {
+                m.value = 'gpt-4o-mini-tts';
+                v.value = 'nova';
+            }
         }
 
         async function saveConfig() {

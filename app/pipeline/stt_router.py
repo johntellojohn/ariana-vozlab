@@ -1,18 +1,26 @@
-"""Streaming Speech-to-Text providers (Deepgram Live WS + OpenAI fallback)."""
+"""Streaming Speech-to-Text providers (Deepgram Live WS, OpenAI, Local Faster-Whisper)."""
 
 from __future__ import annotations
 
 import asyncio
 import io
 import json
+import os
+import threading
 import time
-from typing import Awaitable, Callable, Optional
+from pathlib import Path
+from typing import Any, Awaitable, Callable, Optional
 from urllib.parse import urlencode
 
+import numpy as np
 import websockets
 from openai import AsyncOpenAI
 
 from app.pipeline.audio_utils import pcm16_to_wav
+
+_WHISPER_CACHE: dict[str, Any] = {}
+_WHISPER_LOCK = threading.Lock()
+_SUPPORTED_WHISPER_MODELS = {"tiny", "base", "small", "medium", "large-v3-turbo", "large-v3"}
 
 TranscriptCallback = Callable[[str, int], Awaitable[None]]
 SpeechStartedCallback = Callable[[], Awaitable[None]]
@@ -180,3 +188,86 @@ async def transcribe_segment_openai(
     )
     elapsed_ms = max(1, int((time.monotonic() - started) * 1000))
     return str(getattr(resp, "text", "") or "").strip(), elapsed_ms
+
+
+def normalize_whisper_model(model: str) -> str:
+    """Resolve user-configured model into a supported Faster-Whisper size."""
+    clean = (model or "").strip().lower()
+    if clean in _SUPPORTED_WHISPER_MODELS:
+        return clean
+    if clean.endswith("-q8") or clean.endswith("-int8"):
+        candidate = clean.rsplit("-", 1)[0]
+        if candidate in _SUPPORTED_WHISPER_MODELS:
+            return candidate
+    return "base"
+
+
+def _whisper_download_root(models_dir: Path | None = None) -> Path:
+    if models_dir is not None:
+        root = models_dir / "whisper"
+        root.mkdir(parents=True, exist_ok=True)
+        return root
+    env_dir = Path(os.environ.get("VOZLAB_MODELS_DIR", "/app/models")) / "whisper"
+    if env_dir.parent.exists():
+        env_dir.mkdir(parents=True, exist_ok=True)
+        return env_dir
+    fallback = Path("./data/models/whisper")
+    fallback.mkdir(parents=True, exist_ok=True)
+    return fallback
+
+
+def _get_whisper_model(model_size: str, models_dir: Path | None = None) -> Any:
+    resolved = normalize_whisper_model(model_size)
+    with _WHISPER_LOCK:
+        cached = _WHISPER_CACHE.get(resolved)
+        if cached is not None:
+            return cached
+
+        from faster_whisper import WhisperModel
+
+        threads = min(4, max(1, os.cpu_count() or 2))
+        instance = WhisperModel(
+            resolved,
+            device="cpu",
+            compute_type="int8",
+            cpu_threads=threads,
+            download_root=str(_whisper_download_root(models_dir)),
+        )
+        _WHISPER_CACHE[resolved] = instance
+        return instance
+
+
+def _transcribe_local_sync(
+    pcm16_16k: bytes,
+    model_size: str,
+    language: str,
+    models_dir: Path | None,
+) -> tuple[str, int]:
+    started = time.monotonic()
+    samples = np.frombuffer(pcm16_16k, dtype=np.int16).astype(np.float32) / 32768.0
+    if samples.size == 0:
+        return "", 1
+    model = _get_whisper_model(model_size, models_dir=models_dir)
+    iso_lang = (language or "es").split("-")[0].lower()
+    segments, _ = model.transcribe(
+        samples,
+        language=iso_lang or "es",
+        beam_size=1,
+        best_of=1,
+        vad_filter=False,
+        condition_on_previous_text=False,
+    )
+    text = " ".join(str(seg.text or "").strip() for seg in segments if str(seg.text or "").strip()).strip()
+    elapsed_ms = max(1, int((time.monotonic() - started) * 1000))
+    return text, elapsed_ms
+
+
+async def transcribe_segment_local(
+    *,
+    pcm16_16k: bytes,
+    model_size: str = "base",
+    language: str = "es",
+    models_dir: Path | None = None,
+) -> tuple[str, int]:
+    """Local zero-cost Faster-Whisper transcription executed off the event loop."""
+    return await asyncio.to_thread(_transcribe_local_sync, pcm16_16k, model_size, language, models_dir)

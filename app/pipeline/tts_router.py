@@ -1,16 +1,23 @@
-"""Streaming Text-to-Speech router (ElevenLabs Flash, Cartesia Sonic, OpenAI TTS)."""
+"""Streaming Text-to-Speech router (ElevenLabs, Cartesia, OpenAI TTS, Local Piper)."""
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import json
-from typing import AsyncIterator
+import os
+import threading
+from pathlib import Path
+from typing import Any, AsyncIterator
 
 import httpx
 import websockets
 from openai import AsyncOpenAI
 
-from app.pipeline.audio_utils import pcm16_to_wav
+from app.pipeline.audio_utils import pcm16_to_wav, resample_pcm16
+
+_PIPER_CACHE: dict[str, Any] = {}
+_PIPER_LOCK = threading.Lock()
 
 ELEVENLABS_VOICE_ALIASES = {
     "es_female_warm": "EXAVITQu4vr4xnSDxMaL",
@@ -27,6 +34,22 @@ CARTESIA_VOICE_ALIASES = {
     "marin": "694f9389-aac1-45b6-b726-9d9369183238",
 }
 
+PIPER_VOICE_ALIASES = {
+    "es_MX-claude-high": "es_MX-claude-high",
+    "es_AR-daniela-high": "es_AR-daniela-high",
+    "es_MX-ald-medium": "es_MX-ald-medium",
+    "es_ES-davefx-medium": "es_ES-davefx-medium",
+    "es_ES-sharvard-medium": "es_ES-sharvard-medium",
+    "piper_es_female": "es_MX-claude-high",
+    "piper_es_ar": "es_AR-daniela-high",
+    "piper_es_male": "es_MX-ald-medium",
+    "es_female_warm": "es_MX-claude-high",
+    "es_female_pro": "es_AR-daniela-high",
+    "es_male_neutral": "es_MX-ald-medium",
+    "marin": "es_MX-claude-high",
+    "nova": "es_MX-claude-high",
+}
+
 OPENAI_TTS_VOICES = {
     "alloy", "ash", "ballad", "coral", "echo", "fable",
     "nova", "onyx", "sage", "shimmer", "verse", "cedar",
@@ -40,6 +63,12 @@ def resolve_voice_id(provider: str, requested_voice: str, fallback: str = "") ->
         return ELEVENLABS_VOICE_ALIASES.get(candidate, candidate or ELEVENLABS_VOICE_ALIASES["es_female_warm"])
     if p == "cartesia":
         return CARTESIA_VOICE_ALIASES.get(candidate, candidate or CARTESIA_VOICE_ALIASES["cartesia_es_female"])
+    if p in ("piper", "local"):
+        if candidate in PIPER_VOICE_ALIASES:
+            return PIPER_VOICE_ALIASES[candidate]
+        if candidate.startswith("es_"):
+            return candidate
+        return "es_MX-claude-high"
     if candidate in OPENAI_TTS_VOICES:
         return candidate
     return "nova"
@@ -51,6 +80,53 @@ def clamp_speed(provider: str, speed: float | None) -> float:
     if p == "elevenlabs":
         return max(0.7, min(1.2, val))
     return max(0.5, min(1.5, val))
+
+
+def _piper_models_dir() -> Path:
+    env_dir = Path(os.environ.get("VOZLAB_MODELS_DIR", "/app/models")) / "piper"
+    if env_dir.parent.exists():
+        env_dir.mkdir(parents=True, exist_ok=True)
+        return env_dir
+    fallback = Path("./data/models/piper")
+    fallback.mkdir(parents=True, exist_ok=True)
+    return fallback
+
+
+def _get_piper_voice(voice_name: str) -> Any:
+    with _PIPER_LOCK:
+        cached = _PIPER_CACHE.get(voice_name)
+        if cached is not None:
+            return cached
+
+        from piper_tts import PiperVoice
+        from piper_tts.download_voices import download_voice
+
+        models_dir = _piper_models_dir()
+        onnx_path = models_dir / f"{voice_name}.onnx"
+        if not onnx_path.exists():
+            download_voice(voice_name, models_dir)
+
+        voice = PiperVoice.load(str(onnx_path))
+        _PIPER_CACHE[voice_name] = voice
+        return voice
+
+
+def _synthesize_piper_pcm24_chunks(text: str, voice_name: str, speed: float) -> list[bytes]:
+    from piper_tts import SynthesisConfig
+
+    voice = _get_piper_voice(voice_name)
+    length_scale = round(1.0 / max(0.5, min(1.5, float(speed or 1.0))), 3)
+    syn_cfg = SynthesisConfig(length_scale=length_scale)
+    chunks: list[bytes] = []
+    for audio_chunk in voice.synthesize(text, syn_cfg):
+        pcm_bytes = audio_chunk.audio_int16_bytes
+        if not pcm_bytes:
+            continue
+        if int(audio_chunk.sample_rate) != 24000:
+            pcm_bytes = resample_pcm16(pcm_bytes, int(audio_chunk.sample_rate), 24000)
+        if pcm_bytes:
+            chunks.append(pcm_bytes)
+    return chunks
 
 
 class StreamingTtsRouter:
@@ -67,7 +143,9 @@ class StreamingTtsRouter:
         self.openai_api_key = str(llm_cfg.get("openai_api_key", "")).strip()
 
     def active_provider(self) -> str:
-        """Select configured TTS provider or fall back to OpenAI TTS if its key exists."""
+        """Select configured TTS provider or fall back cleanly."""
+        if self.provider in ("piper", "local"):
+            return "piper"
         if self.provider == "elevenlabs" and self.elevenlabs_api_key:
             return "elevenlabs"
         if self.provider == "cartesia" and self.cartesia_api_key:
@@ -91,6 +169,11 @@ class StreamingTtsRouter:
         resolved_voice = resolve_voice_id(provider, voice, self.default_voice)
         clamped_speed = clamp_speed(provider, speed)
 
+        if provider == "piper":
+            async for chunk in self._stream_piper_pcm24(clean_text, resolved_voice, clamped_speed):
+                yield chunk
+            return
+
         if provider == "elevenlabs":
             if not self.elevenlabs_api_key:
                 raise RuntimeError("ElevenLabs API key no configurada en /admin.")
@@ -108,6 +191,11 @@ class StreamingTtsRouter:
         if not self.openai_api_key:
             raise RuntimeError("Ninguna API Key de TTS (ElevenLabs, Cartesia u OpenAI) esta configurada en /admin.")
         async for chunk in self._stream_openai_pcm24(clean_text, resolved_voice, clamped_speed):
+            yield chunk
+
+    async def _stream_piper_pcm24(self, text: str, voice_name: str, speed: float) -> AsyncIterator[bytes]:
+        chunks = await asyncio.to_thread(_synthesize_piper_pcm24_chunks, text, voice_name, speed)
+        for chunk in chunks:
             yield chunk
 
     async def _stream_elevenlabs_pcm24(self, text: str, voice_id: str, speed: float) -> AsyncIterator[bytes]:

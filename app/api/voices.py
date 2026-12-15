@@ -16,6 +16,14 @@ DEFAULT_PROFILES = [
         "cost_tier": "economico",
     },
     {
+        "id": "vozlab-local-gratis",
+        "name": "vozlab-local-gratis",
+        "label": "VozLab Local $0 Voz (Faster-Whisper + LLM EVA + Piper)",
+        "description": "STT y TTS 100% locales en servidor ($0 por audio), usando solo el LLM de texto de EVA.",
+        "is_audio": True,
+        "cost_tier": "economico",
+    },
+    {
         "id": "vozlab-eleven-flash",
         "name": "vozlab-eleven-flash",
         "label": "VozLab ElevenLabs Flash v2.5",
@@ -34,6 +42,36 @@ DEFAULT_PROFILES = [
 ]
 
 DEFAULT_VOICES = {
+    "piper": {
+        "speed_min": 0.5,
+        "speed_max": 1.5,
+        "voices": [
+            {"id": "es_MX-claude-high", "label": "Sofia MX (Piper Local $0)"},
+            {"id": "es_AR-daniela-high", "label": "Daniela AR (Piper Local $0)"},
+            {"id": "es_MX-ald-medium", "label": "Aldo MX Masculino (Piper Local $0)"},
+            {"id": "es_ES-davefx-medium", "label": "David ES Masculino (Piper Local $0)"},
+        ],
+    },
+    "local": {
+        "speed_min": 0.5,
+        "speed_max": 1.5,
+        "voices": [
+            {"id": "es_MX-claude-high", "label": "Sofia MX (Piper Local $0)"},
+            {"id": "es_AR-daniela-high", "label": "Daniela AR (Piper Local $0)"},
+            {"id": "es_MX-ald-medium", "label": "Aldo MX Masculino (Piper Local $0)"},
+            {"id": "es_ES-davefx-medium", "label": "David ES Masculino (Piper Local $0)"},
+        ],
+    },
+    "openai": {
+        "speed_min": 0.5,
+        "speed_max": 1.5,
+        "voices": [
+            {"id": "nova", "label": "Nova (OpenAI TTS)"},
+            {"id": "marin", "label": "Marin (OpenAI TTS)"},
+            {"id": "coral", "label": "Coral (OpenAI TTS)"},
+            {"id": "sage", "label": "Sage (OpenAI TTS)"},
+        ],
+    },
     "elevenlabs": {
         "speed_min": 0.7,
         "speed_max": 1.2,
