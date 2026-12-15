@@ -1,0 +1,408 @@
+<!DOCTYPE html>
+<html lang="es" data-theme="dark">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Ariana VozLab — Admin</title>
+    <style>
+        :root {
+            --bg: #0b1120;
+            --card: #111a2e;
+            --card-soft: #0f172a;
+            --border: rgba(148, 163, 184, 0.18);
+            --text: #e2e8f0;
+            --muted: #94a3b8;
+            --accent: #38bdf8;
+            --accent-hover: #0ea5e9;
+            --ok: #10b981;
+            --warn: #f59e0b;
+            --err: #ef4444;
+        }
+        [data-theme="light"] {
+            --bg: #f1f5f9;
+            --card: #ffffff;
+            --card-soft: #f8fafc;
+            --border: #cbd5e1;
+            --text: #0f172a;
+            --muted: #64748b;
+            --accent: #0284c7;
+            --accent-hover: #0369a1;
+            --ok: #059669;
+            --warn: #d97706;
+            --err: #dc2626;
+        }
+        * { box-sizing: border-box; font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; }
+        body { margin: 0; background: var(--bg); color: var(--text); }
+        header {
+            display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+            padding: 14px 24px; border-bottom: 1px solid var(--border); background: var(--card);
+        }
+        .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 16px; }
+        .pill { font-size: 11px; padding: 3px 8px; border-radius: 999px; border: 1px solid var(--border); color: var(--accent); }
+        .actions { display: flex; align-items: center; gap: 8px; }
+        .btn {
+            padding: 8px 12px; border-radius: 8px; border: 1px solid var(--border); background: var(--card-soft);
+            color: var(--text); cursor: pointer; font-size: 13px; font-weight: 600;
+        }
+        .btn-primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+        .btn-primary:hover { background: var(--accent-hover); }
+        main { max-width: 1220px; margin: 20px auto; padding: 0 18px 40px; display: grid; gap: 18px; }
+        .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px; }
+        .kpi, .panel {
+            background: var(--card); border: 1px solid var(--border); border-radius: 14px; padding: 16px 18px;
+        }
+        .kpi small { color: var(--muted); font-size: 12px; display: block; }
+        .kpi strong { font-size: 24px; margin-top: 4px; display: block; }
+        .tabs { display: flex; gap: 8px; flex-wrap: wrap; }
+        .tab-btn.active { background: var(--accent); color: #fff; border-color: var(--accent); }
+        .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(290px, 1fr)); gap: 14px; }
+        label { display: block; font-size: 12px; color: var(--muted); margin: 10px 0 4px; font-weight: 600; }
+        input, select {
+            width: 100%; padding: 9px 11px; border-radius: 8px; border: 1px solid var(--border);
+            background: var(--card-soft); color: var(--text); font-size: 13px;
+        }
+        .status-dot { font-size: 11px; margin-left: 6px; }
+        .ok { color: var(--ok); }
+        .warn { color: var(--warn); }
+        .err { color: var(--err); }
+        table { width: 100%; border-collapse: collapse; font-size: 12px; }
+        th, td { text-align: left; padding: 9px 8px; border-bottom: 1px solid var(--border); }
+        th { color: var(--muted); font-weight: 600; }
+        .hidden { display: none; }
+        .toast {
+            position: fixed; right: 18px; bottom: 18px; background: var(--card); border: 1px solid var(--accent);
+            padding: 10px 16px; border-radius: 10px; font-size: 13px; box-shadow: 0 10px 30px rgba(0,0,0,.35);
+        }
+    </style>
+</head>
+<body>
+    <header>
+        <div class="brand">
+            <span>Ariana VozLab</span>
+            <span class="pill">Puerto {{ host_port }} · Admin: {{ username }}</span>
+        </div>
+        <div class="actions">
+            <button type="button" class="btn" onclick="toggleTheme()">Tema Oscuro/Claro</button>
+            <form method="post" action="/admin/logout" style="margin:0;">
+                <button type="submit" class="btn">Cerrar sesion</button>
+            </form>
+        </div>
+    </header>
+
+    <main>
+        <section class="kpis">
+            <div class="kpi"><small>Peticiones registradas</small><strong id="kpiTotal">0</strong></div>
+            <div class="kpi"><small>Errores</small><strong id="kpiErrors">0</strong></div>
+            <div class="kpi"><small>Latencia promedio</small><strong id="kpiLatency">0 ms</strong></div>
+            <div class="kpi"><small>Config cifrada</small><strong class="ok" style="font-size:15px;margin-top:10px;">AES-256-GCM activo</strong></div>
+        </section>
+
+        <div class="tabs">
+            <button type="button" class="btn tab-btn active" onclick="showTab('config', this)">Configuracion & Claves</button>
+            <button type="button" class="btn tab-btn" onclick="showTab('requests', this)">Peticiones & Trafico</button>
+            <button type="button" class="btn tab-btn" onclick="showTab('security', this)">Acceso Admin</button>
+        </div>
+
+        <section id="tab-config" class="panel">
+            <h3 style="margin-top:0;">Configuracion operativa (cifrada en ./data/config.enc.json)</h3>
+            <div class="grid-2">
+                <div>
+                    <h4>Integracion EVA / Gateways</h4>
+                    <label>Token Bearer (VOZLAB_API_TOKEN)</label>
+                    <div style="display:flex;gap:8px;">
+                        <input id="vozlab_api_token" type="text" readonly>
+                        <button type="button" class="btn" onclick="copyToken()">Copiar</button>
+                        <button type="button" class="btn" onclick="regenToken()">Regenerar</button>
+                    </div>
+                    <label>URL Base EVA (opcional)</label>
+                    <input id="eva_base_url" type="text" placeholder="https://arianaoficial.sigcrm.pro">
+                    <label>CORS Origins</label>
+                    <input id="allowed_cors_origins" type="text" placeholder="*">
+                </div>
+
+                <div>
+                    <h4>VAD & Latencia de llamada</h4>
+                    <label>Umbral VAD (0.1 - 0.95)</label>
+                    <input id="vad_threshold" type="number" step="0.05" min="0.1" max="0.95">
+                    <label>Silencio minimo fin de turno (ms)</label>
+                    <input id="vad_min_silence_ms" type="number" step="50" min="150" max="1500">
+                    <label>Permitir interrupciones (Barge-in)</label>
+                    <select id="barge_in_enabled">
+                        <option value="true">Habilitado</option>
+                        <option value="false">Deshabilitado</option>
+                    </select>
+                </div>
+
+                <div>
+                    <h4>STT (Voz a Texto Streaming) <span id="stt_badge" class="status-dot"></span></h4>
+                    <label>Proveedor STT</label>
+                    <select id="stt_provider"><option value="deepgram">Deepgram</option></select>
+                    <label>Modelo STT</label>
+                    <input id="stt_model" type="text" placeholder="nova-3">
+                    <label>Idioma STT</label>
+                    <input id="stt_language" type="text" placeholder="es-419">
+                    <label>API Key Deepgram (dejar vacio para conservar actual)</label>
+                    <input id="stt_api_key" type="password" placeholder="Nueva API Key">
+                </div>
+
+                <div>
+                    <h4>LLM Texto (Cerebro) <span id="llm_badge" class="status-dot"></span></h4>
+                    <label>Proveedor LLM por defecto</label>
+                    <select id="llm_provider">
+                        <option value="openai">OpenAI</option>
+                        <option value="deepseek">DeepSeek</option>
+                    </select>
+                    <label>Modelo LLM por defecto</label>
+                    <input id="llm_model" type="text" placeholder="gpt-4o-mini">
+                    <label>OpenAI API Key (dejar vacio para conservar actual)</label>
+                    <input id="openai_api_key" type="password" placeholder="sk-...">
+                    <label>DeepSeek API Key (dejar vacio para conservar actual)</label>
+                    <input id="deepseek_api_key" type="password" placeholder="sk-...">
+                </div>
+
+                <div>
+                    <h4>TTS (Texto a Voz Streaming) <span id="tts_badge" class="status-dot"></span></h4>
+                    <label>Proveedor TTS</label>
+                    <select id="tts_provider">
+                        <option value="elevenlabs">ElevenLabs Flash v2.5</option>
+                        <option value="cartesia">Cartesia Sonic</option>
+                    </select>
+                    <label>Modelo TTS</label>
+                    <input id="tts_model" type="text" placeholder="eleven_flash_v2_5">
+                    <label>Voz por defecto</label>
+                    <input id="tts_default_voice" type="text" placeholder="es_female_warm">
+                    <label>ElevenLabs API Key (dejar vacio para conservar)</label>
+                    <input id="elevenlabs_api_key" type="password" placeholder="Nueva API Key">
+                    <label>Cartesia API Key (dejar vacio para conservar)</label>
+                    <input id="cartesia_api_key" type="password" placeholder="Nueva API Key">
+                </div>
+            </div>
+            <div style="margin-top:16px;">
+                <button type="button" class="btn btn-primary" onclick="saveConfig()">Guardar configuracion cifrada</button>
+            </div>
+        </section>
+
+        <section id="tab-requests" class="panel hidden">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:12px;">
+                <h3 style="margin:0;">Ultimas peticiones y sesiones de voz</h3>
+                <div style="display:flex;gap:8px;align-items:center;">
+                    <input id="filterTenant" type="text" placeholder="Filtrar tenant..." style="width:180px;">
+                    <select id="filterStatus" style="width:130px;">
+                        <option value="">Todos</option>
+                        <option value="ok">OK</option>
+                        <option value="error">Error</option>
+                    </select>
+                    <button type="button" class="btn" onclick="loadRequests()">Actualizar</button>
+                </div>
+            </div>
+            <div style="overflow-x:auto;">
+                <table>
+                    <thead>
+                        <tr>
+                            <th>Fecha (UTC)</th>
+                            <th>Tipo</th>
+                            <th>Tenant</th>
+                            <th>Agente / Call</th>
+                            <th>Modelo / Voz</th>
+                            <th>Latencias (STT/LLM/TTS/Total)</th>
+                            <th>Estado</th>
+                            <th>Detalle</th>
+                        </tr>
+                    </thead>
+                    <tbody id="requestsBody"></tbody>
+                </table>
+            </div>
+        </section>
+
+        <section id="tab-security" class="panel hidden">
+            <h3 style="margin-top:0;">Credenciales del Panel Admin</h3>
+            <div style="max-width:420px;">
+                <label>Contraseña actual</label>
+                <input id="sec_current_password" type="password">
+                <label>Nuevo usuario (opcional)</label>
+                <input id="sec_new_username" type="text" placeholder="admin">
+                <label>Nueva contraseña (min. 6 caracteres)</label>
+                <input id="sec_new_password" type="password">
+                <button type="button" class="btn btn-primary" style="margin-top:12px;" onclick="changePassword()">Actualizar credenciales</button>
+            </div>
+        </section>
+    </main>
+
+    <div id="toast" class="toast hidden"></div>
+
+    <script>
+        function toast(msg) {
+            const el = document.getElementById('toast');
+            el.textContent = msg;
+            el.classList.remove('hidden');
+            setTimeout(() => el.classList.add('hidden'), 3200);
+        }
+
+        function toggleTheme() {
+            const cur = document.documentElement.getAttribute('data-theme') || 'dark';
+            const next = cur === 'dark' ? 'light' : 'dark';
+            document.documentElement.setAttribute('data-theme', next);
+            localStorage.setItem('vozlab_theme', next);
+        }
+
+        const savedTheme = localStorage.getItem('vozlab_theme');
+        if (savedTheme === 'light' || savedTheme === 'dark') {
+            document.documentElement.setAttribute('data-theme', savedTheme);
+        }
+
+        function showTab(name, btn) {
+            ['config', 'requests', 'security'].forEach(t => {
+                document.getElementById('tab-' + t).classList.toggle('hidden', t !== name);
+            });
+            document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
+            btn.classList.add('active');
+            if (name === 'requests') loadRequests();
+        }
+
+        async function loadConfig() {
+            const res = await fetch('/admin/api/config');
+            if (res.status === 401) { window.location.href = '/admin/login'; return; }
+            const data = await res.json();
+            const c = data.config || {};
+            document.getElementById('vozlab_api_token').value = c.integration?.vozlab_api_token || '';
+            document.getElementById('eva_base_url').value = c.integration?.eva_base_url || '';
+            document.getElementById('allowed_cors_origins').value = c.integration?.allowed_cors_origins || '*';
+
+            document.getElementById('vad_threshold').value = c.latency?.vad_threshold ?? 0.5;
+            document.getElementById('vad_min_silence_ms').value = c.latency?.vad_min_silence_ms ?? 300;
+            document.getElementById('barge_in_enabled').value = String(c.latency?.barge_in_enabled ?? true);
+
+            document.getElementById('stt_provider').value = c.stt?.provider || 'deepgram';
+            document.getElementById('stt_model').value = c.stt?.model || 'nova-3';
+            document.getElementById('stt_language').value = c.stt?.language || 'es-419';
+            document.getElementById('stt_badge').textContent = c.stt?.api_key_configured ? 'Configurada (' + c.stt.api_key_masked + ')' : 'Sin clave';
+            document.getElementById('stt_badge').className = 'status-dot ' + (c.stt?.api_key_configured ? 'ok' : 'warn');
+
+            document.getElementById('llm_provider').value = c.llm?.provider || 'openai';
+            document.getElementById('llm_model').value = c.llm?.model || 'gpt-4o-mini';
+            const llmOk = c.llm?.openai_api_key_configured || c.llm?.deepseek_api_key_configured;
+            document.getElementById('llm_badge').textContent = llmOk ? 'Configurada' : 'Sin clave';
+            document.getElementById('llm_badge').className = 'status-dot ' + (llmOk ? 'ok' : 'warn');
+
+            document.getElementById('tts_provider').value = c.tts?.provider || 'elevenlabs';
+            document.getElementById('tts_model').value = c.tts?.model || 'eleven_flash_v2_5';
+            document.getElementById('tts_default_voice').value = c.tts?.default_voice || 'es_female_warm';
+            const ttsOk = c.tts?.elevenlabs_api_key_configured || c.tts?.cartesia_api_key_configured;
+            document.getElementById('tts_badge').textContent = ttsOk ? 'Configurada' : 'Sin clave';
+            document.getElementById('tts_badge').className = 'status-dot ' + (ttsOk ? 'ok' : 'warn');
+        }
+
+        async function saveConfig() {
+            const payload = {
+                integration: {
+                    eva_base_url: document.getElementById('eva_base_url').value.trim(),
+                    allowed_cors_origins: document.getElementById('allowed_cors_origins').value.trim() || '*',
+                },
+                latency: {
+                    vad_threshold: Number(document.getElementById('vad_threshold').value || 0.5),
+                    vad_min_silence_ms: Number(document.getElementById('vad_min_silence_ms').value || 300),
+                    barge_in_enabled: document.getElementById('barge_in_enabled').value === 'true',
+                },
+                stt: {
+                    provider: document.getElementById('stt_provider').value,
+                    model: document.getElementById('stt_model').value.trim(),
+                    language: document.getElementById('stt_language').value.trim(),
+                    api_key: document.getElementById('stt_api_key').value.trim(),
+                },
+                llm: {
+                    provider: document.getElementById('llm_provider').value,
+                    model: document.getElementById('llm_model').value.trim(),
+                    openai_api_key: document.getElementById('openai_api_key').value.trim(),
+                    deepseek_api_key: document.getElementById('deepseek_api_key').value.trim(),
+                },
+                tts: {
+                    provider: document.getElementById('tts_provider').value,
+                    model: document.getElementById('tts_model').value.trim(),
+                    default_voice: document.getElementById('tts_default_voice').value.trim(),
+                    elevenlabs_api_key: document.getElementById('elevenlabs_api_key').value.trim(),
+                    cartesia_api_key: document.getElementById('cartesia_api_key').value.trim(),
+                }
+            };
+            const res = await fetch('/admin/api/config', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(payload),
+            });
+            const data = await res.json();
+            if (data.ok) {
+                ['stt_api_key', 'openai_api_key', 'deepseek_api_key', 'elevenlabs_api_key', 'cartesia_api_key'].forEach(id => {
+                    document.getElementById(id).value = '';
+                });
+                toast('Configuracion guardada y cifrada.');
+                loadConfig();
+            } else {
+                toast('Error al guardar.');
+            }
+        }
+
+        function copyToken() {
+            const val = document.getElementById('vozlab_api_token').value;
+            navigator.clipboard.writeText(val);
+            toast('Token Bearer copiado.');
+        }
+
+        async function regenToken() {
+            if (!confirm('Regenerar el token Bearer? Deberas actualizarlo en EVA.')) return;
+            const res = await fetch('/admin/api/token/regenerate', { method: 'POST' });
+            const data = await res.json();
+            if (data.ok) {
+                document.getElementById('vozlab_api_token').value = data.vozlab_api_token;
+                toast('Nuevo token Bearer generado.');
+            }
+        }
+
+        async function loadRequests() {
+            const tenant = encodeURIComponent(document.getElementById('filterTenant').value.trim());
+            const statusFilter = encodeURIComponent(document.getElementById('filterStatus').value);
+            const res = await fetch(`/admin/api/requests?limit=100&tenant=${tenant}&status_filter=${statusFilter}`);
+            const data = await res.json();
+            document.getElementById('kpiTotal').textContent = data.summary?.total_requests ?? 0;
+            document.getElementById('kpiErrors').textContent = data.summary?.error_count ?? 0;
+            document.getElementById('kpiLatency').textContent = (data.summary?.avg_total_ms ?? 0) + ' ms';
+
+            const body = document.getElementById('requestsBody');
+            body.innerHTML = (data.requests || []).map(r => `
+                <tr>
+                    <td>${r.created_at.replace('T', ' ').slice(0, 19)}</td>
+                    <td>${r.request_type}</td>
+                    <td>${r.tenant || '-'}</td>
+                    <td>${r.agent_id || '-'} / ${r.call_id || '-'}</td>
+                    <td>${r.model || '-'} · ${r.voice || '-'} (${r.speed}x)</td>
+                    <td>${r.stt_ms}/${r.llm_ms}/${r.tts_ms} / <b>${r.total_ms}ms</b></td>
+                    <td class="${r.status === 'ok' ? 'ok' : 'err'}">${r.status}</td>
+                    <td>${r.error || r.summary || ''}</td>
+                </tr>
+            `).join('');
+        }
+
+        async function changePassword() {
+            const payload = {
+                current_password: document.getElementById('sec_current_password').value,
+                new_username: document.getElementById('sec_new_username').value.trim() || null,
+                new_password: document.getElementById('sec_new_password').value,
+            };
+            const res = await fetch('/admin/api/password', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(payload),
+            });
+            const data = await res.json();
+            if (!res.ok) {
+                toast(data.detail || 'Error al actualizar credenciales.');
+                return;
+            }
+            document.getElementById('sec_current_password').value = '';
+            document.getElementById('sec_new_password').value = '';
+            toast('Credenciales actualizadas.');
+        }
+
+        loadConfig();
+        loadRequests();
+    </script>
+</body>
+</html>

@@ -1,0 +1,22 @@
+services:
+  nginx:
+    image: nginx:latest
+    container_name: ariana-vozlab-ssl
+    restart: unless-stopped
+    ports:
+      - "${HOST_PORT:-249}:${HOST_PORT:-249}"
+    environment:
+      - HOST_PORT=${HOST_PORT:-249}
+      - PORT=${PORT:-3003}
+    volumes:
+      - ./docker/nginx/default.conf.template:/etc/nginx/templates/default.conf.template:ro
+      - ./nginx/certs:/etc/nginx/certs:ro
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "25m"
+        max-file: "3"
+    depends_on:
+      - api
+    networks:
+      - ariana-vozlab-network

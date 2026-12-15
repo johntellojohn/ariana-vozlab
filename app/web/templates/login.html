@@ -1,0 +1,107 @@
+<!DOCTYPE html>
+<html lang="es" data-theme="dark">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Ariana VozLab — Acceso Admin</title>
+    <style>
+        :root {
+            --bg: #0b1120;
+            --card: #111a2e;
+            --border: rgba(148, 163, 184, 0.18);
+            --text: #e2e8f0;
+            --muted: #94a3b8;
+            --accent: #38bdf8;
+            --accent-hover: #0ea5e9;
+            --danger-bg: rgba(239, 68, 68, 0.15);
+            --danger-text: #fca5a5;
+            --input-bg: #0f172a;
+        }
+        [data-theme="light"] {
+            --bg: #f1f5f9;
+            --card: #ffffff;
+            --border: #cbd5e1;
+            --text: #0f172a;
+            --muted: #64748b;
+            --accent: #0284c7;
+            --accent-hover: #0369a1;
+            --danger-bg: #fee2e2;
+            --danger-text: #b91c1c;
+            --input-bg: #f8fafc;
+        }
+        * { box-sizing: border-box; font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; }
+        body {
+            margin: 0;
+            min-height: 100vh;
+            background: var(--bg);
+            color: var(--text);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            padding: 20px;
+        }
+        .card {
+            width: 100%;
+            max-width: 400px;
+            background: var(--card);
+            border: 1px solid var(--border);
+            border-radius: 16px;
+            padding: 28px;
+            box-shadow: 0 20px 50px rgba(0, 0, 0, 0.3);
+        }
+        h1 { margin: 0 0 6px; font-size: 20px; }
+        p.sub { margin: 0 0 22px; color: var(--muted); font-size: 13px; }
+        label { display: block; font-size: 12px; font-weight: 600; margin-bottom: 6px; color: var(--muted); }
+        input {
+            width: 100%;
+            padding: 10px 12px;
+            border-radius: 10px;
+            border: 1px solid var(--border);
+            background: var(--input-bg);
+            color: var(--text);
+            margin-bottom: 14px;
+            font-size: 14px;
+        }
+        button {
+            width: 100%;
+            padding: 11px;
+            border-radius: 10px;
+            border: none;
+            background: var(--accent);
+            color: #fff;
+            font-weight: 600;
+            font-size: 14px;
+            cursor: pointer;
+        }
+        button:hover { background: var(--accent-hover); }
+        .alert {
+            background: var(--danger-bg);
+            color: var(--danger-text);
+            border-radius: 10px;
+            padding: 10px 12px;
+            font-size: 13px;
+            margin-bottom: 16px;
+        }
+    </style>
+</head>
+<body>
+    <form class="card" method="post" action="/admin/login">
+        <h1>Ariana VozLab</h1>
+        <p class="sub">Panel de configuracion streaming y trafico en vivo</p>
+        {% if error %}
+            <div class="alert">{{ error }}</div>
+        {% endif %}
+        <label for="username">Usuario</label>
+        <input id="username" name="username" type="text" autocomplete="username" required autofocus>
+        <label for="password">Contraseña</label>
+        <input id="password" name="password" type="password" autocomplete="current-password" required>
+        <button type="submit">Ingresar al panel</button>
+    </form>
+    <script>
+        const savedTheme = localStorage.getItem('vozlab_theme');
+        if (savedTheme === 'light' || savedTheme === 'dark') {
+            document.documentElement.setAttribute('data-theme', savedTheme);
+        }
+    </script>
+</body>
+</html>
