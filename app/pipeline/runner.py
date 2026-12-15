@@ -10,7 +10,7 @@ import time
 import uuid
 from typing import Any, Awaitable, Callable, Optional
 
-from app.pipeline.audio_utils import SentenceStreamBuffer, resample_pcm16
+from app.pipeline.audio_utils import SentenceStreamBuffer, clean_text_for_tts, resample_pcm16
 from app.pipeline.llm_router import StreamingLlmRouter
 from app.pipeline.stt_router import (
     DeepgramLiveStt,
@@ -41,6 +41,13 @@ EmitFn = Callable[[dict[str, Any]], Awaitable[None]]
 _EXACT_SPEAK_RE = re.compile(
     r'^Di exactamente[^:]*:\s*"([\s\S]+)"\s*$',
     re.IGNORECASE,
+)
+
+_VOICE_CALL_STYLE_HINT = (
+    "REGLA DE LLAMADA TELEFÓNICA EN VIVO: Esta respuesta se escuchará por voz en tiempo real. "
+    "Responde en máximo 2 frases cortas, naturales y directas. "
+    "PROHIBIDO usar Markdown, asteriscos (*), negritas, guiones, viñetas ni listas largas. "
+    "Expresa fechas, horarios y montos en lenguaje hablado natural y no vuelvas a pedir datos que el usuario ya entregó en esta conversación."
 )
 
 
@@ -376,28 +383,29 @@ class VoicePipelineSession:
             try:
                 exact_phrase = extract_exact_tts_phrase(override_instructions)
                 if exact_phrase:
+                    spoken_exact = clean_text_for_tts(exact_phrase) or exact_phrase
                     tts_ttfb_ms = await self._speak_phrase(
                         tts_router=tts_router,
-                        phrase=exact_phrase,
+                        phrase=spoken_exact,
                         response_id=response_id,
                         item_id=item_id,
                         turn_started=turn_started,
                         tts_ttfb_ms=tts_ttfb_ms,
                     )
-                    spoken_parts.append(exact_phrase)
-                    self.history.append({"role": "assistant", "content": exact_phrase})
+                    spoken_parts.append(spoken_exact)
+                    self.history.append({"role": "assistant", "content": spoken_exact})
                 else:
                     llm_router = self._resolve_llm_router(cfg)
-                    sys_prompt = self.instructions
+                    sys_prompt = f"{self.instructions}\n\n{_VOICE_CALL_STYLE_HINT}"
                     if override_instructions:
-                        sys_prompt = f"{self.instructions}\n\n{override_instructions}"
+                        sys_prompt = f"{sys_prompt}\n\n{override_instructions}"
 
                     messages: list[dict[str, Any]] = [
                         {"role": "system", "content": sys_prompt},
                         *self.history[-24:],
                     ]
 
-                    chunker = SentenceStreamBuffer(min_chars=18, max_chars=130)
+                    chunker = SentenceStreamBuffer(min_chars=12, max_chars=120)
                     tts_queue: asyncio.Queue[Optional[str]] = asyncio.Queue()
 
                     async def tts_worker() -> None:
@@ -407,15 +415,19 @@ class VoicePipelineSession:
                             if phrase is None:
                                 tts_queue.task_done()
                                 break
+                            clean_phrase = clean_text_for_tts(phrase)
+                            if not clean_phrase:
+                                tts_queue.task_done()
+                                continue
                             tts_ttfb_ms = await self._speak_phrase(
                                 tts_router=tts_router,
-                                phrase=phrase,
+                                phrase=clean_phrase,
                                 response_id=response_id,
                                 item_id=item_id,
                                 turn_started=turn_started,
                                 tts_ttfb_ms=tts_ttfb_ms,
                             )
-                            spoken_parts.append(phrase)
+                            spoken_parts.append(clean_phrase)
                             tts_queue.task_done()
 
                     worker_task = asyncio.create_task(tts_worker())

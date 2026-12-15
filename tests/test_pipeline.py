@@ -352,3 +352,65 @@ def test_llm_router_normalizes_openai_and_deepseek_base_urls() -> None:
     assert StreamingLlmRouter._normalize_base_url("https://api.deepseek.com", "deepseek") == "https://api.deepseek.com/v1"
     assert StreamingLlmRouter._normalize_base_url("https://api.deepseek.com/v1", "deepseek") == "https://api.deepseek.com/v1"
     assert StreamingLlmRouter._normalize_base_url("http://127.0.0.1:11434", "ollama") == "http://127.0.0.1:11434/v1"
+
+
+def test_clean_text_for_tts_and_pipeline_strips_markdown_asterisks(tmp_path: Path) -> None:
+    from app.pipeline.audio_utils import clean_text_for_tts
+
+    raw = (
+        "He encontrado horarios disponibles:\n\n"
+        "- **Miércoles 16 de diciembre a las 13:00** -\n"
+        "- **Jueves 17 de diciembre a las 09:30**"
+    )
+    cleaned = clean_text_for_tts(raw)
+    assert "*" not in cleaned
+    assert "- " not in cleaned
+    assert "Miércoles 16 de diciembre a las 13:00" in cleaned
+    assert "Jueves 17 de diciembre a las 09:30" in cleaned
+
+    settings = Settings(
+        app_env="test",
+        data_dir=tmp_path,
+        admin_bootstrap_user="admin",
+        admin_bootstrap_password="secret_password",
+    )
+    config_store = EncryptedConfigStore(settings)
+    config_store.update_operational_config(
+        {"llm": {"provider": "openai", "model": "gpt-4o-mini", "openai_api_key": "sk-test-fake"}}
+    )
+    request_store = RequestLogStore(tmp_path)
+    spoken_inputs: list[str] = []
+    captured_system_prompts: list[str] = []
+
+    async def scenario() -> None:
+        session = VoicePipelineSession(
+            config_store=config_store,
+            request_store=request_store,
+            emit=AsyncMock(),
+        )
+        await session.apply_session_update({"tenant": "sigcrm_test", "agent_id": 4, "call_id": "call-md"})
+
+        async def fake_stream_turn(**kwargs: Any) -> LlmStreamResult:
+            captured_system_prompts.append(kwargs["messages"][0]["content"])
+            cb = kwargs.get("on_text_delta")
+            if cb:
+                await cb("- **Miércoles 16** a las 13:00.")
+            return LlmStreamResult(text="- **Miércoles 16** a las 13:00.", ttft_ms=50, total_ms=90)
+
+        async def fake_tts_stream(self: Any, *, text: str, voice: str = "", speed: float = 1.0):
+            spoken_inputs.append(text)
+            yield b"\x01\x02" * 50
+
+        with (
+            patch("app.pipeline.runner.StreamingLlmRouter.stream_turn", new=AsyncMock(side_effect=fake_stream_turn)),
+            patch("app.pipeline.runner.StreamingTtsRouter.stream_pcm24k", new=fake_tts_stream),
+        ):
+            await session._handle_user_transcript("Qué horarios hay", 100)
+            await asyncio.sleep(0.15)
+            await session.close()
+
+    asyncio.run(scenario())
+    assert len(spoken_inputs) == 1
+    assert "*" not in spoken_inputs[0]
+    assert "Miércoles 16 a las 13:00." == spoken_inputs[0]
+    assert "PROHIBIDO usar Markdown" in captured_system_prompts[0]

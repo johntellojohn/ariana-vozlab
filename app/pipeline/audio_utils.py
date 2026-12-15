@@ -9,6 +9,45 @@ import numpy as np
 
 
 _SENTENCE_SPLIT_RE = re.compile(r"(?<=[.!?\n:;])\s+")
+_MARKDOWN_LINK_RE = re.compile(r"\[([^\]]+)\]\((?:https?://|mailto:|tel:)[^)]+\)")
+_HEADING_PREFIX_RE = re.compile(r"^\s*#{1,6}\s+", re.MULTILINE)
+_BULLET_PREFIX_RE = re.compile(r"^\s*[-•*+]\s+", re.MULTILINE)
+_TRAILING_DASH_RE = re.compile(r"\s+-\s*$", re.MULTILINE)
+_EMPHASIS_UNDERSCORE_RE = re.compile(r"(?<!\w)_([^_]+)_(?!\w)")
+
+
+def clean_text_for_tts(text: str) -> str:
+    """Strip Markdown/formatting symbols so TTS reads natural spoken prose."""
+    cleaned = (text or "").replace("\r\n", "\n").replace("\r", "\n")
+    if not cleaned.strip():
+        return ""
+
+    cleaned = _MARKDOWN_LINK_RE.sub(r"\1", cleaned)
+    cleaned = _HEADING_PREFIX_RE.sub("", cleaned)
+    cleaned = _BULLET_PREFIX_RE.sub("", cleaned)
+    cleaned = _TRAILING_DASH_RE.sub("", cleaned)
+    cleaned = cleaned.replace("**", "").replace("__", "").replace("~~", "").replace("`", "")
+    cleaned = cleaned.replace("*", "")
+    cleaned = _EMPHASIS_UNDERSCORE_RE.sub(r"\1", cleaned)
+
+    lines = [line.strip() for line in cleaned.splitlines()]
+    lines = [line for line in lines if line and not re.fullmatch(r"[-_=*~.:\s]+", line)]
+    if not lines:
+        return ""
+
+    joined_parts: list[str] = []
+    for idx, line in enumerate(lines):
+        if idx == 0:
+            joined_parts.append(line)
+            continue
+        prev = joined_parts[-1]
+        if prev[-1] in ".!?;:,":
+            joined_parts.append(line)
+        else:
+            joined_parts[-1] = f"{prev},"
+            joined_parts.append(line)
+
+    return re.sub(r"\s{2,}", " ", " ".join(joined_parts)).strip()
 
 
 def resample_pcm16(pcm_bytes: bytes, src_rate: int, dst_rate: int) -> bytes:
