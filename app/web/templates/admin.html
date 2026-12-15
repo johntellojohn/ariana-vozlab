@@ -100,6 +100,7 @@
         <div class="tabs">
             <button type="button" class="btn tab-btn active" onclick="showTab('config', this)">Configuracion & Claves</button>
             <button type="button" class="btn tab-btn" onclick="showTab('requests', this)">Peticiones & Trafico</button>
+            <button type="button" class="btn tab-btn" onclick="showTab('simulator', this)">Simulador Voz (Mic)</button>
             <button type="button" class="btn tab-btn" onclick="showTab('security', this)">Acceso Admin</button>
         </div>
 
@@ -214,6 +215,29 @@
             </div>
         </section>
 
+        <section id="tab-simulator" class="panel hidden">
+            <h3 style="margin-top:0;">Simulador en vivo por microfono (WebSocket /ws/web-call)</h3>
+            <p style="color:var(--muted);font-size:13px;margin-top:0;">Prueba STT streaming, LLM texto y TTS streaming directo desde tu navegador antes de conectar WhatsApp o Asterisk.</p>
+            <div class="grid-2" style="margin-bottom:14px;">
+                <div>
+                    <label>Voz de prueba</label>
+                    <input id="sim_voice" type="text" value="es_female_warm" placeholder="es_female_warm o nova">
+                    <label>Velocidad (speed)</label>
+                    <input id="sim_speed" type="number" step="0.05" min="0.5" max="1.5" value="1.0">
+                </div>
+                <div>
+                    <label>Prompt del sistema (demo)</label>
+                    <input id="sim_instructions" type="text" value="Eres Ariana, asistente medica amable. Responde en maximo 2 frases cortas y naturales en espanol.">
+                    <div style="display:flex;gap:8px;margin-top:14px;">
+                        <button type="button" id="simStartBtn" class="btn btn-primary" onclick="startSimulator()">Iniciar llamada de prueba</button>
+                        <button type="button" id="simStopBtn" class="btn hidden" onclick="stopSimulator()">Colgar</button>
+                    </div>
+                </div>
+            </div>
+            <div id="simStatus" style="font-size:12px;color:var(--muted);margin-bottom:8px;">Estado: desconectado</div>
+            <div id="simTranscript" style="background:var(--card-soft);border:1px solid var(--border);border-radius:10px;padding:12px;min-height:140px;max-height:280px;overflow-y:auto;font-size:13px;display:grid;gap:6px;"></div>
+        </section>
+
         <section id="tab-security" class="panel hidden">
             <h3 style="margin-top:0;">Credenciales del Panel Admin</h3>
             <div style="max-width:420px;">
@@ -251,12 +275,125 @@
         }
 
         function showTab(name, btn) {
-            ['config', 'requests', 'security'].forEach(t => {
+            ['config', 'requests', 'simulator', 'security'].forEach(t => {
                 document.getElementById('tab-' + t).classList.toggle('hidden', t !== name);
             });
             document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
             btn.classList.add('active');
             if (name === 'requests') loadRequests();
+        }
+
+        let simWs = null;
+        let simAudioCtx = null;
+        let simStream = null;
+        let simProcessor = null;
+        let simNextPlayTime = 0;
+
+        function appendSimLine(speaker, text) {
+            const box = document.getElementById('simTranscript');
+            const div = document.createElement('div');
+            div.innerHTML = `<b>${speaker}:</b> ${text.replace(/</g, '&lt;')}`;
+            box.appendChild(div);
+            box.scrollTop = box.scrollHeight;
+        }
+
+        function floatToPcm24Base64(floatSamples, inputRate) {
+            const ratio = inputRate / 24000;
+            const outLen = Math.max(1, Math.floor(floatSamples.length / ratio));
+            const pcm = new Int16Array(outLen);
+            for (let i = 0; i < outLen; i++) {
+                const idx = Math.min(floatSamples.length - 1, Math.floor(i * ratio));
+                const s = Math.max(-1, Math.min(1, floatSamples[idx]));
+                pcm[i] = s < 0 ? s * 0x8000 : s * 0x7FFF;
+            }
+            const bytes = new Uint8Array(pcm.buffer);
+            let bin = '';
+            for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+            return btoa(bin);
+        }
+
+        function playPcm24Base64(b64) {
+            if (!simAudioCtx) return;
+            const bin = atob(b64);
+            const buf = new ArrayBuffer(bin.length);
+            const view = new Uint8Array(buf);
+            for (let i = 0; i < bin.length; i++) view[i] = bin.charCodeAt(i);
+            const pcm = new Int16Array(buf);
+            const audioBuf = simAudioCtx.createBuffer(1, pcm.length, 24000);
+            const ch = audioBuf.getChannelData(0);
+            for (let i = 0; i < pcm.length; i++) ch[i] = pcm[i] / 32768.0;
+            const src = simAudioCtx.createBufferSource();
+            src.buffer = audioBuf;
+            src.connect(simAudioCtx.destination);
+            const now = simAudioCtx.currentTime;
+            if (simNextPlayTime < now) simNextPlayTime = now;
+            src.start(simNextPlayTime);
+            simNextPlayTime += audioBuf.duration;
+        }
+
+        async function startSimulator() {
+            document.getElementById('simTranscript').innerHTML = '';
+            const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+            simWs = new WebSocket(`${proto}//${location.host}/ws/web-call`);
+            simAudioCtx = new (window.AudioContext || window.webkitAudioContext)();
+            simNextPlayTime = simAudioCtx.currentTime;
+
+            simWs.onopen = async () => {
+                document.getElementById('simStatus').textContent = 'Estado: conectado (habla por tu microfono)';
+                document.getElementById('simStartBtn').classList.add('hidden');
+                document.getElementById('simStopBtn').classList.remove('hidden');
+                simWs.send(JSON.stringify({
+                    type: 'session.update',
+                    session: {
+                        instructions: document.getElementById('sim_instructions').value.trim(),
+                        audio: {
+                            output: {
+                                voice: document.getElementById('sim_voice').value.trim(),
+                                speed: Number(document.getElementById('sim_speed').value || 1.0),
+                            }
+                        }
+                    }
+                }));
+
+                simStream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
+                const source = simAudioCtx.createMediaStreamSource(simStream);
+                simProcessor = simAudioCtx.createScriptProcessor(4096, 1, 1);
+                simProcessor.onaudioprocess = (ev) => {
+                    if (!simWs || simWs.readyState !== 1) return;
+                    const b64 = floatToPcm24Base64(ev.inputBuffer.getChannelData(0), simAudioCtx.sampleRate);
+                    simWs.send(JSON.stringify({ type: 'input_audio_buffer.append', audio: b64 }));
+                };
+                source.connect(simProcessor);
+                simProcessor.connect(simAudioCtx.destination);
+            };
+
+            simWs.onmessage = (ev) => {
+                const msg = JSON.parse(ev.data);
+                if (msg.type === 'response.output_audio.delta' && msg.delta) {
+                    playPcm24Base64(msg.delta);
+                } else if (msg.type === 'input_audio_buffer.speech_started') {
+                    if (simAudioCtx) simNextPlayTime = simAudioCtx.currentTime;
+                } else if (msg.type === 'conversation.item.input_audio_transcription.completed') {
+                    appendSimLine('Tu', msg.transcript);
+                } else if (msg.type === 'response.output_audio_transcript.done') {
+                    appendSimLine('Ariana VozLab', msg.transcript);
+                } else if (msg.type === 'error') {
+                    appendSimLine('Error', msg.error?.message || 'Error');
+                }
+            };
+
+            simWs.onclose = () => stopSimulator();
+        }
+
+        function stopSimulator() {
+            if (simProcessor) { simProcessor.disconnect(); simProcessor = null; }
+            if (simStream) { simStream.getTracks().forEach(t => t.stop()); simStream = null; }
+            if (simAudioCtx) { simAudioCtx.close().catch(() => {}); simAudioCtx = null; }
+            if (simWs && simWs.readyState <= 1) { simWs.close(); }
+            simWs = null;
+            document.getElementById('simStatus').textContent = 'Estado: desconectado';
+            document.getElementById('simStartBtn').classList.remove('hidden');
+            document.getElementById('simStopBtn').classList.add('hidden');
         }
 
         async function loadConfig() {

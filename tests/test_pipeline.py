@@ -1,0 +1,179 @@
+"""Phase 2 streaming audio, VAD, LLM/TTS router, and pipeline session tests."""
+
+from __future__ import annotations
+
+import asyncio
+import base64
+from pathlib import Path
+from typing import Any
+from unittest.mock import AsyncMock, patch
+
+import numpy as np
+from fastapi.testclient import TestClient
+
+from app.config import Settings
+from app.main import create_app
+from app.pipeline.audio_utils import SentenceStreamBuffer, pcm16_to_wav, resample_pcm16
+from app.pipeline.llm_router import LlmStreamResult, LlmToolCall, normalize_chat_tools
+from app.pipeline.runner import VoicePipelineSession, extract_exact_tts_phrase
+from app.pipeline.vad import SileroOrRmsVad
+from app.storage.config_store import EncryptedConfigStore
+from app.storage.request_store import RequestLogStore
+
+
+def test_audio_resampling_and_sentence_chunker() -> None:
+    # 240 samples @ 24kHz (10ms) -> ~160 samples @ 16kHz (10ms)
+    samples = (np.sin(np.linspace(0, 6.28, 240)) * 12000).astype(np.int16)
+    pcm16_16k = resample_pcm16(samples.tobytes(), 24000, 16000)
+    assert len(pcm16_16k) == 160 * 2
+
+    wav = pcm16_to_wav(pcm16_16k, sample_rate=16000)
+    assert wav[:4] == b"RIFF"
+
+    chunker = SentenceStreamBuffer(min_chars=12, max_chars=80)
+    out: list[str] = []
+    for tok in ["Con gusto, ", "tengo disponible el martes. ", "¿A que hora ", "prefieres?"]:
+        out.extend(chunker.push(tok))
+    tail = chunker.flush()
+    if tail:
+        out.append(tail)
+    assert out[0] == "Con gusto, tengo disponible el martes."
+    assert out[1] == "¿A que hora prefieres?"
+
+
+def test_vad_detects_speech_start_and_end() -> None:
+    vad = SileroOrRmsVad(threshold=0.5, min_silence_ms=160, rms_fallback_threshold=0.01)
+
+    loud_frame = (np.full(512, 8000, dtype=np.int16)).tobytes()
+    quiet_frame = (np.zeros(512, dtype=np.int16)).tobytes()
+
+    started = False
+    ended = False
+    captured = b""
+
+    for _ in range(8):
+        res = vad.process_pcm16_16k(loud_frame)
+        started = started or res.speech_started
+
+    for _ in range(10):
+        res = vad.process_pcm16_16k(quiet_frame)
+        if res.speech_ended:
+            ended = True
+            captured = res.speech_audio
+            break
+
+    assert started is True
+    assert ended is True
+    assert len(captured) > 0
+
+
+def test_exact_phrase_fast_path_and_realtime_tool_normalization() -> None:
+    phrase = extract_exact_tts_phrase(
+        'Di exactamente este saludo inicial, sin agregar frases, preguntas ni informacion adicional: "Hola, soy Ariana."'
+    )
+    assert phrase == "Hola, soy Ariana."
+    assert extract_exact_tts_phrase("Responde normal al cliente.") is None
+
+    normalized = normalize_chat_tools(
+        [{"type": "function", "name": "check_availability", "description": "Horarios", "parameters": {"type": "object"}}]
+    )
+    assert normalized[0]["function"]["name"] == "check_availability"
+
+
+def test_pipeline_session_streams_audio_and_emits_tool_calls(tmp_path: Path) -> None:
+    settings = Settings(
+        app_env="test",
+        data_dir=tmp_path,
+        admin_bootstrap_user="admin",
+        admin_bootstrap_password="secret_password",
+    )
+    config_store = EncryptedConfigStore(settings)
+    config_store.update_operational_config(
+        {
+            "llm": {"provider": "openai", "model": "gpt-4o-mini", "openai_api_key": "sk-test-fake"},
+            "tts": {"provider": "elevenlabs", "model": "eleven_flash_v2_5", "elevenlabs_api_key": "el-test-fake"},
+        }
+    )
+    request_store = RequestLogStore(tmp_path)
+    emitted: list[dict[str, Any]] = []
+
+    async def emit(evt: dict[str, Any]) -> None:
+        emitted.append(evt)
+
+    async def scenario() -> None:
+        session = VoicePipelineSession(
+            config_store=config_store,
+            request_store=request_store,
+            emit=emit,
+        )
+        await session.apply_session_update(
+            {
+                "tenant": "sigcrm_test",
+                "agent_id": 4,
+                "call_id": "call-pipeline-1",
+                "audio": {"output": {"voice": "es_female_warm", "speed": 1.1}},
+            }
+        )
+
+        async def fake_stream_turn(**kwargs: Any) -> LlmStreamResult:
+            cb = kwargs.get("on_text_delta")
+            if cb:
+                await cb("Con gusto te ayudo. ")
+                await cb("Revisando horarios disponibles.")
+            return LlmStreamResult(
+                text="Con gusto te ayudo. Revisando horarios disponibles.",
+                tool_calls=[LlmToolCall(call_id="call_abc", name="check_availability", arguments='{"fecha":"2026-12-16"}')],
+                ttft_ms=120,
+                total_ms=250,
+            )
+
+        async def fake_tts_stream(self: Any, *, text: str, voice: str = "", speed: float = 1.0):
+            yield b"\x01\x02\x03\x04" * 100
+
+        with (
+            patch("app.pipeline.runner.StreamingLlmRouter.stream_turn", new=AsyncMock(side_effect=fake_stream_turn)),
+            patch("app.pipeline.runner.StreamingTtsRouter.stream_pcm24k", new=fake_tts_stream),
+        ):
+            await session._handle_user_transcript("Quiero agendar cita", 180)
+            await asyncio.sleep(0.15)
+            await session.close()
+
+    asyncio.run(scenario())
+
+    types = [e["type"] for e in emitted]
+    assert "conversation.item.input_audio_transcription.completed" in types
+    assert "response.output_audio.delta" in types
+    assert "response.function_call_arguments.done" in types
+    assert "response.done" in types
+
+    tool_evt = next(e for e in emitted if e["type"] == "response.function_call_arguments.done")
+    assert tool_evt["name"] == "check_availability"
+    assert tool_evt["call_id"] == "call_abc"
+
+    logs = request_store.list_recent(tenant="sigcrm_test")
+    assert any(row["request_type"] == "voice_turn" and row["status"] == "ok" for row in logs)
+
+
+def test_tts_preview_endpoint_returns_base64_wav(tmp_path: Path) -> None:
+    settings = Settings(
+        app_env="test",
+        data_dir=tmp_path,
+        admin_bootstrap_user="admin",
+        admin_bootstrap_password="secret_password",
+    )
+    app = create_app(settings)
+    token = app.state.config_store.get_bearer_token()
+    client = TestClient(app)
+
+    fake_wav = pcm16_to_wav(b"\x00\x01" * 240, sample_rate=24000)
+    with patch("app.api.preview.StreamingTtsRouter.synthesize_preview_wav", new=AsyncMock(return_value=fake_wav)):
+        res = client.post(
+            "/api/tts/preview",
+            headers={"Authorization": f"Bearer {token}"},
+            json={"text": "Hola prueba", "voice": "es_female_warm", "speed": 1.1},
+        )
+    assert res.status_code == 200
+    body = res.json()
+    assert body["ok"] is True
+    assert body["mime_type"] == "audio/wav"
+    assert base64.b64decode(body["audio_base64"]) == fake_wav

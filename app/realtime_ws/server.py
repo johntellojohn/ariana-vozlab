@@ -1,4 +1,4 @@
-"""WebSocket endpoint /ws/realtime compatible with ariana-voice and ariana-asterisk."""
+"""WebSocket endpoints: /ws/realtime (gateways) and /ws/web-call (admin simulator / landing)."""
 
 from __future__ import annotations
 
@@ -6,15 +6,87 @@ import json
 import time
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect, status
 
-from app.auth.admin_auth import verify_websocket_bearer
+from app.auth.admin_auth import (
+    SESSION_COOKIE_NAME,
+    read_session_username,
+    verify_websocket_bearer,
+)
+from app.pipeline.runner import VoicePipelineSession
 from app.realtime_ws.protocol import error_event, session_updated_event
 
 router = APIRouter(tags=["realtime-ws"])
 
 
+async def _handle_realtime_ws(websocket: WebSocket, *, is_web_demo: bool) -> None:
+    config_store = websocket.app.state.config_store
+    request_store = websocket.app.state.request_store
+
+    await websocket.accept()
+    started_at = time.monotonic()
+    requested_model = websocket.query_params.get("model", "vozlab-es-rapido")
+
+    async def emit(event: dict) -> None:
+        await websocket.send_json(event)
+
+    pipeline = VoicePipelineSession(
+        config_store=config_store,
+        request_store=request_store,
+        emit=emit,
+        requested_model=requested_model,
+    )
+
+    try:
+        while True:
+            raw = await websocket.receive_text()
+            try:
+                event = json.loads(raw)
+            except json.JSONDecodeError:
+                await emit(error_event("JSON invalido en evento WebSocket", "invalid_json"))
+                continue
+
+            event_type = str(event.get("type", ""))
+            if event_type == "session.update":
+                session_cfg = dict(event.get("session") or {})
+                if is_web_demo and not session_cfg.get("tenant"):
+                    session_cfg["tenant"] = "admin_simulator"
+                await pipeline.apply_session_update(session_cfg)
+                await emit(session_updated_event(session_cfg))
+            elif event_type == "input_audio_buffer.append":
+                await pipeline.ingest_audio_base64_24k(str(event.get("audio") or ""))
+            elif event_type == "conversation.item.create":
+                item = dict(event.get("item") or {})
+                if item.get("type") == "function_call_output":
+                    await pipeline.add_tool_output(item)
+            elif event_type == "response.create":
+                resp_cfg = dict(event.get("response") or {})
+                pipeline.start_response_task(str(resp_cfg.get("instructions") or ""))
+            elif event_type == "response.cancel":
+                await pipeline.cancel_active_response()
+            elif event_type == "conversation.item.truncate":
+                continue
+            else:
+                await emit(error_event(f"Evento no reconocido: {event_type}", "unsupported_event"))
+    except WebSocketDisconnect:
+        elapsed_ms = int((time.monotonic() - started_at) * 1000)
+        request_store.record(
+            request_type="ws_web_end" if is_web_demo else "ws_session_end",
+            status="ok",
+            tenant=pipeline.tenant,
+            agent_id=pipeline.agent_id,
+            call_id=pipeline.call_id,
+            model=f"{pipeline.llm_provider}:{pipeline.llm_model}",
+            voice=pipeline.voice,
+            speed=pipeline.speed,
+            total_ms=elapsed_ms,
+            summary="Sesion WebSocket finalizada",
+        )
+    finally:
+        await pipeline.close()
+
+
 @router.websocket("/ws/realtime")
 async def realtime_websocket(websocket: WebSocket) -> None:
-    """Authenticate gateway connection, handshake session.update, and record traffic."""
+    """Gateway endpoint compatible with ariana-voice and ariana-asterisk."""
     config_store = websocket.app.state.config_store
     request_store = websocket.app.state.request_store
 
@@ -28,73 +100,17 @@ async def realtime_websocket(websocket: WebSocket) -> None:
         await websocket.close(code=status.WS_1008_POLICY_VIOLATION, reason="unauthorized")
         return
 
-    await websocket.accept()
-    started_at = time.monotonic()
-    requested_model = websocket.query_params.get("model", "vozlab-es-rapido")
-    session_meta = {
-        "tenant": "",
-        "agent_id": "",
-        "call_id": "",
-        "voice": config_store.get_all().get("tts", {}).get("default_voice", "es_female_warm"),
-        "speed": 1.0,
-        "model": requested_model,
-    }
+    await _handle_realtime_ws(websocket, is_web_demo=False)
 
-    try:
-        while True:
-            raw = await websocket.receive_text()
-            try:
-                event = json.loads(raw)
-            except json.JSONDecodeError:
-                await websocket.send_json(error_event("JSON invalido en evento WebSocket", "invalid_json"))
-                continue
 
-            event_type = str(event.get("type", ""))
-            if event_type == "session.update":
-                session_cfg = dict(event.get("session") or {})
-                audio_out = session_cfg.get("audio", {}).get("output", {})
-                session_meta["voice"] = str(audio_out.get("voice") or session_meta["voice"])
-                session_meta["speed"] = float(audio_out.get("speed") or 1.0)
-                session_meta["model"] = str(session_cfg.get("model") or requested_model)
-                session_meta["tenant"] = str(session_cfg.get("tenant") or "")
-                session_meta["agent_id"] = str(session_cfg.get("agent_id") or "")
-                session_meta["call_id"] = str(session_cfg.get("call_id") or "")
+@router.websocket("/ws/web-call")
+async def web_call_websocket(websocket: WebSocket) -> None:
+    """Browser microphone console endpoint (authenticated via admin cookie or Bearer)."""
+    config_store = websocket.app.state.config_store
+    cookie_user = read_session_username(config_store, websocket.cookies.get(SESSION_COOKIE_NAME))
 
-                request_store.record(
-                    request_type="ws_session_start",
-                    status="ok",
-                    tenant=session_meta["tenant"],
-                    agent_id=session_meta["agent_id"],
-                    call_id=session_meta["call_id"],
-                    model=session_meta["model"],
-                    voice=session_meta["voice"],
-                    speed=session_meta["speed"],
-                    summary="Handshake session.update aceptado (Phase 1 base)",
-                )
-                await websocket.send_json(session_updated_event(session_cfg))
-            elif event_type == "input_audio_buffer.append":
-                # Phase 2 hooks Pipecat Silero VAD + STT streaming pipeline here.
-                continue
-            elif event_type == "response.create":
-                # Phase 2 streams LLM text tokens -> TTS PCM deltas back to gateway.
-                continue
-            elif event_type == "response.cancel":
-                continue
-            else:
-                await websocket.send_json(
-                    error_event(f"Evento no soportado aun en Fase 1: {event_type}", "unsupported_event")
-                )
-    except WebSocketDisconnect:
-        elapsed_ms = int((time.monotonic() - started_at) * 1000)
-        request_store.record(
-            request_type="ws_session_end",
-            status="ok",
-            tenant=session_meta["tenant"],
-            agent_id=session_meta["agent_id"],
-            call_id=session_meta["call_id"],
-            model=session_meta["model"],
-            voice=session_meta["voice"],
-            speed=session_meta["speed"],
-            total_ms=elapsed_ms,
-            summary="Sesion WebSocket finalizada",
-        )
+    if not cookie_user and not verify_websocket_bearer(websocket, config_store):
+        await websocket.close(code=status.WS_1008_POLICY_VIOLATION, reason="unauthorized")
+        return
+
+    await _handle_realtime_ws(websocket, is_web_demo=True)
