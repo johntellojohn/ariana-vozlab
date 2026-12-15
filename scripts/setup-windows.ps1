@@ -9,9 +9,41 @@ Set-Location $RootDir
 
 Write-Host "=== Setup nativo Windows para Ariana VozLab ===" -ForegroundColor Cyan
 
+function Resolve-RealPython {
+    $candidates = @(
+        "$env:LOCALAPPDATA\Programs\Python\Python312\python.exe",
+        "C:\Program Files\Python312\python.exe",
+        "$env:LOCALAPPDATA\Programs\Python\Python313\python.exe",
+        "C:\Program Files\Python313\python.exe"
+    )
+    foreach ($c in $candidates) {
+        if ($c -and (Test-Path $c)) {
+            return $c
+        }
+    }
+    $pyLauncher = Get-Command "py" -ErrorAction SilentlyContinue
+    if ($pyLauncher) {
+        try {
+            $resolved = & $pyLauncher.Source -3.12 -c "import sys; print(sys.executable)" 2>$null
+            if ($LASTEXITCODE -eq 0 -and $resolved -and (Test-Path $resolved.Trim())) {
+                return $resolved.Trim()
+            }
+        } catch {}
+    }
+    $cmd = Get-Command "python" -ErrorAction SilentlyContinue
+    if ($cmd -and $cmd.Source -notlike "*WindowsApps*") {
+        return $cmd.Source
+    }
+    throw "No se encontro Python 3.12 real (se detecto el alias de Microsoft Store). Instala Python 3.12 o pasa su ruta."
+}
+
 if (-not (Test-Path ".venv\Scripts\python.exe")) {
-    Write-Host "[1/6] Creando entorno virtual .venv aislado..."
-    python -m venv .venv
+    $SystemPython = Resolve-RealPython
+    Write-Host "[1/6] Creando entorno virtual .venv aislado con $SystemPython..."
+    & $SystemPython -m venv .venv
+    if ($LASTEXITCODE -ne 0 -or -not (Test-Path ".venv\Scripts\python.exe")) {
+        throw "Fallo la creacion de .venv con $SystemPython."
+    }
 } else {
     Write-Host "[1/6] Entorno .venv ya existe."
 }
