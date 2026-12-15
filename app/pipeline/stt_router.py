@@ -272,11 +272,10 @@ def _transcribe_local_sync(
     segments, _ = model.transcribe(
         samples,
         language=iso_lang or "es",
-        beam_size=2,
+        beam_size=1,
         best_of=1,
         temperature=0.0,
-        vad_filter=True,
-        vad_parameters={"min_silence_duration_ms": 250},
+        vad_filter=False,
         condition_on_previous_text=False,
         no_speech_threshold=0.6,
         log_prob_threshold=-1.0,

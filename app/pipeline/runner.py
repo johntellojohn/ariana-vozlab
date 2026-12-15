@@ -100,6 +100,7 @@ class VoicePipelineSession:
         self._stt_worker_task: Optional[asyncio.Task[None]] = None
         self._turn_lock = asyncio.Lock()
         self._closed = False
+        self._is_bot_speaking = False
         self._last_stt_ms = 0
         self._last_speech_end_at: float | None = None
 
@@ -302,7 +303,8 @@ class VoicePipelineSession:
             await self._handle_user_transcript(text, stt_ms)
 
     async def _handle_speech_started(self) -> None:
-        if self.barge_in_enabled:
+        if self.barge_in_enabled and self._is_bot_speaking:
+            logger.info("[vozlab:barge_in] cancelling active spoken response")
             await self.cancel_active_response()
         await self.emit(input_audio_speech_started_event())
 
@@ -485,10 +487,13 @@ class VoicePipelineSession:
                     final_transcript[:120],
                 )
             except asyncio.CancelledError:
+                logger.info("[vozlab:turn] cancelled")
                 raise
             except Exception as exc:
                 logger.exception("[vozlab:turn] error during response generation")
                 await self._handle_pipeline_error(f"{type(exc).__name__}: {exc}")
+            finally:
+                self._is_bot_speaking = False
 
     async def _speak_phrase(
         self,
@@ -502,6 +507,7 @@ class VoicePipelineSession:
     ) -> int:
         phrase_started = time.monotonic()
         first_chunk_ms = tts_ttfb_ms
+        self._is_bot_speaking = True
         async for pcm_chunk in tts_router.stream_pcm24k(text=phrase, voice=self.voice, speed=self.speed):
             if first_chunk_ms == 0:
                 first_chunk_ms = max(1, int((time.monotonic() - phrase_started) * 1000))

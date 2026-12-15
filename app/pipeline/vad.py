@@ -126,7 +126,7 @@ class SileroOrRmsVad:
                 self._silence_ms = 0.0
                 if not self._in_speech:
                     self._pre_roll.append(frame)
-                    if len(self._pre_roll) > 6:
+                    if len(self._pre_roll) > 10:
                         self._pre_roll.pop(0)
                     # Require 3 consecutive voiced frames (~96ms) before committing speech_started / barge-in.
                     if self._voiced_frames >= 3:
@@ -155,7 +155,7 @@ class SileroOrRmsVad:
             else:
                 self._voiced_frames = 0
                 self._pre_roll.append(frame)
-                if len(self._pre_roll) > 4:
+                if len(self._pre_roll) > 10:
                     self._pre_roll.pop(0)
 
         result.is_speaking = self._in_speech
