@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
+import logging
 import time
 from dataclasses import dataclass, field
 from typing import Any, Awaitable, Callable, Optional
+from urllib.parse import urlparse
 
 from openai import AsyncOpenAI
+
+logger = logging.getLogger("uvicorn.error")
 
 
 @dataclass
@@ -72,11 +76,24 @@ class StreamingLlmRouter:
     def _normalize_base_url(base_url: str | None, provider: str) -> str | None:
         clean = (base_url or "").strip().rstrip("/")
         if clean:
-            for suffix in ("/chat/completions", "/embeddings"):
+            for suffix in ("/chat/completions", "/responses", "/embeddings"):
                 if clean.endswith(suffix):
                     clean = clean[: -len(suffix)]
                     break
-            return clean.rstrip("/") or None
+            clean = clean.rstrip("/")
+            if not clean:
+                return None
+
+            parsed = urlparse(clean)
+            host = (parsed.hostname or "").lower()
+            path = parsed.path.rstrip("/")
+            if provider == "openai" and host == "api.openai.com":
+                return "https://api.openai.com/v1"
+            if provider == "deepseek" and host == "api.deepseek.com" and not path.endswith("/v1"):
+                return "https://api.deepseek.com/v1"
+            if path == "" and provider in ("openai", "deepseek", "ollama"):
+                return f"{clean}/v1"
+            return clean
         if provider == "deepseek":
             return "https://api.deepseek.com/v1"
         if provider == "ollama":
@@ -106,6 +123,13 @@ class StreamingLlmRouter:
             kwargs["tools"] = chat_tools
             kwargs["tool_choice"] = "auto"
 
+        logger.info(
+            "[vozlab:llm] streaming turn provider=%s model=%s base_url=%s tools=%d",
+            self.provider,
+            self.model,
+            str(self.client.base_url).rstrip("/"),
+            len(chat_tools),
+        )
         stream = await self.client.chat.completions.create(**kwargs)
         text_parts: list[str] = []
         tool_buffers: dict[int, dict[str, str]] = {}

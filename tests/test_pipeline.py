@@ -338,3 +338,17 @@ def test_ollama_llm_router_cuda_device_resolution_and_piper_streaming(monkeypatc
     chunks = asyncio.run(collect())
     assert len(chunks) == 2
     assert all(len(c) > 0 for c in chunks)
+
+
+def test_llm_router_normalizes_openai_and_deepseek_base_urls() -> None:
+    from app.pipeline.llm_router import StreamingLlmRouter
+
+    assert StreamingLlmRouter._normalize_base_url("https://api.openai.com", "openai") == "https://api.openai.com/v1"
+    assert (
+        StreamingLlmRouter._normalize_base_url("https://api.openai.com/v1/chat/completions", "openai")
+        == "https://api.openai.com/v1"
+    )
+    assert StreamingLlmRouter._normalize_base_url("https://api.openai.com/dashboard", "openai") == "https://api.openai.com/v1"
+    assert StreamingLlmRouter._normalize_base_url("https://api.deepseek.com", "deepseek") == "https://api.deepseek.com/v1"
+    assert StreamingLlmRouter._normalize_base_url("https://api.deepseek.com/v1", "deepseek") == "https://api.deepseek.com/v1"
+    assert StreamingLlmRouter._normalize_base_url("http://127.0.0.1:11434", "ollama") == "http://127.0.0.1:11434/v1"
