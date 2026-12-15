@@ -275,6 +275,8 @@ def resolve_whisper_device_and_compute() -> tuple[str, str]:
 
 def _get_whisper_model(model_size: str, models_dir: Path | None = None) -> Any:
     resolved = normalize_whisper_model(model_size)
+    # Disable HF Xet transport by default so large model.bin downloads over standard HTTPS without stalling.
+    os.environ.setdefault("HF_HUB_DISABLE_XET", "1")
     with _WHISPER_LOCK:
         cached = _WHISPER_CACHE.get(resolved)
         if cached is not None:
