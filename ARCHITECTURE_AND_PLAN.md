@@ -175,38 +175,49 @@ ariana-vozlab/
 
 ## 6. Plan de implementación paso a paso
 
-- **Fase 1 — Base Docker + Auth + Panel (`ariana-vozlab`):**
-  - Dockerfile Python 3.12 con versiones pinadas, `docker-compose.yml` + `docker-compose.ssl.yml` con `HOST_PORT` y Nginx WebSocket SSL.
+- [x] **Fase 1 — Base Docker + Auth + Panel (`ariana-vozlab`):** *(Completada y desplegada en `ubuntuserver` `:249`)*
+  - Dockerfile Python 3.12 con versiones pinadas, `docker-compose.yml` + `docker-compose.ssl.yml` con `HOST_PORT=249` y Nginx WebSocket SSL (`sigcenter.ddns.net:249`).
   - Login admin, dashboard de sesiones/logs con SQLite local, `/api/health`, `/api/voices`.
-- **Fase 2 — Motor Pipecat Streaming + Protocolo `/ws/realtime`:**
+- [x] **Fase 2 — Motor Streaming + Protocolo `/ws/realtime` + Modo Local `$0` (`ariana-vozlab`):** *(Completada y en `origin/main`)*
   - Servidor WebSocket compatible con eventos Realtime (`session.update`, `input_audio_buffer.append`, `response.output_audio.delta`, `response.cancel`, `function_call_arguments.done`).
-  - Integración Deepgram Nova-3 STT streaming + OpenAI/DeepSeek streaming + TTS streaming (ElevenLabs Flash v2.5 / Cartesia / OpenAI TTS) + Silero VAD + *barge-in* + control de velocidad (`speed`).
-  - Consola de prueba por micrófono en el propio panel web (sin necesidad de Meta/PBX para calibrar latencia y voces).
-- **Fase 3 — Conexión con EVA y Gateways (`ariana-voice` y `ariana-asterisk`):**
-  - Enrutamiento por `provider` en `RealtimeCallSession` de ambos gateways (dejando OpenAI Realtime 100% intacto).
-  - Ajustes en `AiAgentVoiceRuntimePayloadFactory`, `CallVoiceProfileService`, `/centro-calls` (voces de VozLab y preview) y `integracions` / `llm_models` en EVA.
-- **Fase 4 — Pruebas de flujo completo de Agenda + Métricas de costo:**
-  - Pruebas reales por WhatsApp WebRTC y Troncal PBX con `ARIANA_VOZLAB` agendando citas médicas (`check_availability`, `consultar_paciente_identificacion`, `create_customer`, `create_appointment`, `transfer_to_human`).
-  - Medición de latencia real (<1s) y costo real por minuto en el panel vs OpenAI Realtime.
-- **Fase 5 — Hardening multi-tenant / múltiples demos:**
-  - Límites de concurrencia, timeouts de inactividad, reconexión ante caídas de STT/TTS, rotación de logs y alertas en el panel.
+  - **Modo Cloud**: Deepgram Nova-3 STT streaming + ElevenLabs Flash v2.5 / Cartesia / OpenAI TTS + Silero VAD + *barge-in*.
+  - **Modo Local `$0` voz**: `Faster-Whisper int8` + `Piper TTS` (`es_MX-claude-high`, `es_AR-daniela-high`, `es_MX-ald-medium`, `es_ES-davefx-medium`) en CPU.
+  - **LLM Texto**: OpenAI / DeepSeek streaming con reenvío automático de `api_key` + `base_url` desde EVA.
+  - Consola de prueba por micrófono en `/admin` (**Simulador Voz (Mic)**).
+- [~] **Fase 3 — Conexión con EVA y Gateways (`ariana-voice` y `ariana-asterisk`):** *(Código implementado y probado en local; pendiente de commit/push/despliegue)*
+  - [x] Enrutamiento condicional por `provider` en `RealtimeCallSession` de ambos gateways (`ariana-voice/src/modules/calls/realtime-call-session.js` y `ariana-asterisk/src/modules/ari/ari-ai-session.service.js`), dejando OpenAI Realtime 100% intacto.
+  - [x] Selector `ARIANA_VOZLAB` en `/agentes`, presets (`vozlab-es-rapido`, `vozlab-local-gratis`, etc.), voces y preview en `/centro-calls`, reenvío de `text_llm.api_key` en `CallVoiceProfileService` y propagación en campañas/troncales en `eva`.
+  - [ ] Subir a rama/PR en `ariana-voice`, `ariana-asterisk` y `eva` y desplegar en servidor.
+- [ ] **Fase 4 — Pruebas de flujo completo de Agenda + Métricas reales:** *(Siguiente paso al terminar build)*
+  - Probar primero el **Simulador Voz (Mic)** en `https://sigcenter.ddns.net:249/admin` (Modo Local `$0` vs Cloud).
+  - Crear integración `ARIANA_VOZLAB` en EVA y asignarla **a 1 solo agente de prueba**.
+  - Pruebas reales por WhatsApp WebRTC y Troncal PBX agendando citas médicas (`check_availability`, `consultar_paciente_identificacion`, `create_customer`, `create_appointment`, `transfer_to_human`) midiendo latencia y consumo.
+- [ ] **Fase 5 — Reporte de costos en EVA + Hardening multi-tenant:** *(Pendiente)*
+  - Enviar reporte de consumo desde VozLab hacia `VoiceCallEventController` en EVA.
+  - Límites de concurrencia, timeouts de inactividad, alertas en el panel y automatización de renovación SSL compartida.
 
 ---
 
-## 7. Dudas y definiciones que debemos confirmar antes de empezar a programar
+## 7. Handoff / Estado actual para continuar desde otra máquina
 
-Antes de escribir el código del pipeline y las integraciones, confirma estos 6 puntos:
+Si cambias de computadora, abre este documento para saber exactamente dónde estás:
 
-1. **Proveedores de STT y TTS iniciales para `ariana-vozlab`:**
-   - ¿Empezamos con **Deepgram Nova-3 (STT)** + **ElevenLabs Flash v2.5 (TTS)**, o prefieres incluir también **Cartesia Sonic** / **OpenAI TTS** como alternativa seleccionable?
-2. **LLM de texto para razonamiento en llamadas:**
-   - ¿Quieres que `ariana-vozlab` use automáticamente el **Modelo LLM Principal** configurado en el agente de EVA (`gpt-4o-mini` o `deepseek-chat`), o también poder forzar otro desde `ariana-vozlab`?
-   - **Nota sobre DeepSeek vs `gpt-4o-mini` en voz:** `gpt-4o-mini` / `gpt-4.1-mini` tiene *Time-To-First-Token* más rápido y *tool calling* JSON más estable para voz que `deepseek-chat`; conviene usar `gpt-4o-mini` / `gpt-4.1-mini` en llamadas aunque el chat escrito use DeepSeek (o dejarlo configurable por perfil).
-3. **API Keys (centralizadas en `/admin` vs por tenant/demo):**
-   - ¿Todas las cuentas/demos usarán las API keys configuradas en `/admin` de `ariana-vozlab` (`./data/config.enc.json`) y luego EVA les contabiliza/cobra por tenant, o algún cliente traerá su propia key de ElevenLabs/Deepgram?
-4. **Donde se alojará `ariana-vozlab`:**
-   - ¿Irá en el mismo servidor Ubuntu donde corre hoy `ariana-voice` / `ariana-asterisk` (`/opt/ariana-vozlab`), o en otro VPS en EE.UU. Este más cerca de EVA (`54.236.82.206`)?
-5. **Voces y velocidad en EVA (`/centro-calls` y `/agentes`):**
-   - Hoy la voz se elige en `/centro-calls` (sección *7. Voz y personalidad IA*) y el modelo en `/agentes`. ¿Mantendremos ese mismo esquema cuando el proveedor sea `ARIANA_VOZLAB`, cambiando únicamente la lista de voces al catálogo de VozLab, o quieres también selector de voz directo en `/agentes`?
-6. **Velocidad TTS (`speed`):**
-   - `ElevenLabs` permite velocidad aprox. `0.7x–1.2x` y `Cartesia`/`OpenAI` permiten rango más amplio (`0.5x–1.5x`). ¿Te basta el rango compatible del proveedor elegido (`0.7x–1.2x` en ElevenLabs o `0.5x–1.5x` en Cartesia/OpenAI)?
+### 7.1 Estado de los 4 repositorios
+1. **`ariana-vozlab`** (`https://github.com/johntellojohn/ariana-vozlab.git`, rama `main`):
+   - **Todo lo de Fase 1 + Fase 2 + Modo Local `$0` ya está subido a GitHub**.
+   - Desplegado en el servidor Ubuntu en `/opt/ariana-vozlab` (puerto público HTTPS `:249`, certificados copiados desde `/opt/ariana-voice/nginx/certs/`).
+2. **`eva`** (cambios de Fase 3 **solo en la máquina original, sin commit/push todavía**):
+   - Archivos modificados: `AiAgentLlmRuntimeResolver.php`, `AiAgentConfigurationService.php`, `AgentesComponent.php`, `InteractsWithAgentCatalogAndCore.php`, `configuracion.blade.php`, `CallVoiceProfileService.php`, `AiAgentVoiceRuntimePayloadFactory.php`, `TrunkCallAiSessionService.php`, `AiAgentVoiceToolService.php`, `CampaniaCallOutboundService.php`, `CentroCallsComponent.php`, `centro-calls-component.blade.php`, `CallVoicePreviewController.php`, `AiAgentVoiceCallSessionServiceTest.php`.
+3. **`ariana-voice`** (cambio de Fase 3 **solo en la máquina original, sin commit/push todavía**):
+   - Archivo modificado: `src/modules/calls/realtime-call-session.js`.
+4. **`ariana-asterisk`** (cambio de Fase 3 **solo en la máquina original, sin commit/push todavía**):
+   - Archivo modificado: `src/modules/ari/ari-ai-session.service.js`.
+
+> **Importante antes de cambiar de PC:** si quieres continuar Fase 3 desde otra máquina, sube primero los cambios locales de `eva`, `ariana-voice` y `ariana-asterisk` a una rama nueva (ej. `git checkout -b feat/ariana-vozlab`) para no depender de una sola computadora.
+
+### 7.2 Checklist rápido para retomar justo aquí
+1. **En `ubuntuserver` (`/opt/ariana-vozlab`)**: confirmar que `docker compose up -d --build` terminó y ambos contenedores (`ariana-vozlab-gateway` y `ariana-vozlab-ssl`) están `Up (healthy)`.
+2. **En `https://sigcenter.ddns.net:249/admin`**: probar **Simulador Voz (Mic)** en Modo Local `$0` (`Faster-Whisper` `base`/`small` + `Piper` `es_MX-claude-high`) y revisar tiempos en **Peticiones & Tráfico**.
+3. **Despliegue de Fase 3 (orden seguro)**:
+   - Primero desplegar `ariana-voice` y `ariana-asterisk` (compatible 100% con llamadas OpenAI actuales).
+   - Luego desplegar `eva`, crear la integración `ARIANA_VOZLAB` (URL `https://sigcenter.ddns.net:249` + Token Bearer de `/admin`) y activar en **1 solo agente de prueba**.
