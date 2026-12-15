@@ -175,7 +175,7 @@ ariana-vozlab/
 
 ## 6. Plan de implementación paso a paso
 
-- [x] **Fase 1 — Base Docker + Auth + Panel (`ariana-vozlab`):** *(Completada y desplegada en `ubuntuserver` `:249`)*
+- [x] **Fase 1 — Base Docker + Auth + Panel (`ariana-vozlab`):** *(Completada; migrada a Windows RTX `DESKTOP-74SUS70 :249` y retirado el contenedor temporal de `ubuntuserver`)*
   - Dockerfile Python 3.12 con versiones pinadas, `docker-compose.yml` + `docker-compose.ssl.yml` con `HOST_PORT=249` y Nginx WebSocket SSL (`sigcenter.ddns.net:249`).
   - Login admin, dashboard de sesiones/logs con SQLite local, `/api/health`, `/api/voices`.
 - [x] **Fase 2 — Motor Streaming + Protocolo `/ws/realtime` + Modo Local `$0` (`ariana-vozlab`):** *(Completada y en `origin/main`)*
@@ -184,40 +184,42 @@ ariana-vozlab/
   - **Modo Local `$0` voz**: `Faster-Whisper int8` + `Piper TTS` (`es_MX-claude-high`, `es_AR-daniela-high`, `es_MX-ald-medium`, `es_ES-davefx-medium`) en CPU.
   - **LLM Texto**: OpenAI / DeepSeek streaming con reenvío automático de `api_key` + `base_url` desde EVA.
   - Consola de prueba por micrófono en `/admin` (**Simulador Voz (Mic)**).
-- [~] **Fase 3 — Conexión con EVA y Gateways (`ariana-voice` y `ariana-asterisk`):** *(Código implementado y probado en local; pendiente de commit/push/despliegue)*
-  - [x] Enrutamiento condicional por `provider` en `RealtimeCallSession` de ambos gateways (`ariana-voice/src/modules/calls/realtime-call-session.js` y `ariana-asterisk/src/modules/ari/ari-ai-session.service.js`), dejando OpenAI Realtime 100% intacto.
-  - [x] Selector `ARIANA_VOZLAB` en `/agentes`, presets (`vozlab-es-rapido`, `vozlab-local-gratis`, etc.), voces y preview en `/centro-calls`, reenvío de `text_llm.api_key` en `CallVoiceProfileService` y propagación en campañas/troncales en `eva`.
-  - [ ] Subir a rama/PR en `ariana-voice`, `ariana-asterisk` y `eva` y desplegar en servidor.
-- [ ] **Fase 4 — Pruebas de flujo completo de Agenda + Métricas reales:** *(Siguiente paso al terminar build)*
-  - Probar primero el **Simulador Voz (Mic)** en `https://sigcenter.ddns.net:249/admin` (Modo Local `$0` vs Cloud).
-  - Crear integración `ARIANA_VOZLAB` en EVA y asignarla **a 1 solo agente de prueba**.
-  - Pruebas reales por WhatsApp WebRTC y Troncal PBX agendando citas médicas (`check_availability`, `consultar_paciente_identificacion`, `create_customer`, `create_appointment`, `transfer_to_human`) midiendo latencia y consumo.
+- [x] **Fase 3 — Conexión con EVA y Gateways (`ariana-voice` y `ariana-asterisk`):** *(Completada, subida a `origin/main` y desplegada)*
+  - [x] Enrutamiento condicional por `provider` en `RealtimeCallSession` de ambos gateways (`ariana-voice/src/modules/calls/realtime-call-session.js` commit `f5b9ca3` y `ariana-asterisk/src/modules/ari/ari-ai-session.service.js` commit `a76fdd5`), dejando OpenAI Realtime 100% intacto.
+  - [x] Selector `ARIANA_VOZLAB` en `/agentes`, migraciones en `integracions` + `llm_models` (`000002`–`000004`), voces dinámicas Piper + preescucha en `/centro-calls` y persistencia real de voces Piper (`eva` commit `a1dda24b1`).
+  - [x] Normalización automática de `base_url` (`/v1`) hacia OpenAI/DeepSeek, filtro anti-Markdown para TTS (`clean_text_for_tts`) y regla de respuestas breves de voz (`ariana-vozlab` commits `f5248c8` y `c92a706`).
+- [~] **Fase 4 — Pruebas de flujo completo de Agenda + Métricas reales:** *(Primera llamada real WhatsApp WebRTC conectada a GPU RTX; afinando precisión y latencia)*
+  - [x] Simulador Web (`/admin` -> `Simulador Voz (Mic)`) validado desde LAN y celular sobre `https://sigcenter.ddns.net:249` (RTX 5070 Ti `stt_ms=187-202ms`, `tts_ms=140-500ms`).
+  - [x] Integración `ARIANA_VOZLAB` creada vía migración en todas las bases de EVA y probada en 1 llamada real WhatsApp WebRTC (`stt_ms=265-296ms`, `tts_ms=172-484ms`).
+  - [ ] Completar descarga inicial de `large-v3-turbo` (~1.6 GB) en `DESKTOP-74SUS70` y validar segunda llamada real con filtro anti-asteriscos (`c92a706`) + voz Piper seleccionada en `/centro-calls` (`a1dda24b1`).
+  - [ ] Cambiar LLM Principal del agente de prueba en EVA de `gpt-4o-mini` a `gpt-4.1` / `gpt-4o` / `deepseek-chat` y probar agenda completa por WhatsApp WebRTC y Troncal PBX (`ariana-asterisk`).
+  - [ ] Configurar arranque persistente en segundo plano de Windows (`DESKTOP-74SUS70`) para no depender de la consola SSH abierta.
 - [ ] **Fase 5 — Reporte de costos en EVA + Hardening multi-tenant:** *(Pendiente)*
   - Enviar reporte de consumo desde VozLab hacia `VoiceCallEventController` en EVA.
   - Límites de concurrencia, timeouts de inactividad, alertas en el panel y automatización de renovación SSL compartida.
 
 ---
 
-## 7. Handoff / Estado actual para continuar desde otra máquina
+## 7. Handoff / Estado actual para continuar desde casa
 
-Si cambias de computadora, abre este documento para saber exactamente dónde estás:
+Si cambias de computadora, revisa este documento y `eva/docs/telephony/ARIANA_VOZLAB_INTEGRACION.md` para retomar exactamente aquí:
 
-### 7.1 Estado de los 4 repositorios
-1. **`ariana-vozlab`** (`https://github.com/johntellojohn/ariana-vozlab.git`, rama `main`):
-   - **Todo lo de Fase 1 + Fase 2 + Modo Local `$0` + CUDA GPU automático + Piper streaming + Ollama local + arranque nativo SSL `:249` en Windows ya está subido a GitHub**.
-   - **Despliegue objetivo (único servidor todo-en-uno):** Windows `DESKTOP-74SUS70` con **RTX 5070 Ti (16 GB VRAM)** en `C:\servicios\ariana-vozlab` (puerto `249` con HTTPS/WSS nativo vía `scripts/setup-windows.ps1` y `scripts/start-windows.ps1`, eliminando la copia CPU de `ubuntuserver`).
-2. **`eva`** (cambios de Fase 3 **solo en la máquina original, sin commit/push todavía**):
-   - Archivos modificados: `AiAgentLlmRuntimeResolver.php`, `AiAgentConfigurationService.php`, `AgentesComponent.php`, `InteractsWithAgentCatalogAndCore.php`, `configuracion.blade.php`, `CallVoiceProfileService.php`, `AiAgentVoiceRuntimePayloadFactory.php`, `TrunkCallAiSessionService.php`, `AiAgentVoiceToolService.php`, `CampaniaCallOutboundService.php`, `CentroCallsComponent.php`, `centro-calls-component.blade.php`, `CallVoicePreviewController.php`, `AiAgentVoiceCallSessionServiceTest.php`.
-3. **`ariana-voice`** (cambio de Fase 3 **solo en la máquina original, sin commit/push todavía**):
-   - Archivo modificado: `src/modules/calls/realtime-call-session.js`.
-4. **`ariana-asterisk`** (cambio de Fase 3 **solo en la máquina original, sin commit/push todavía**):
-   - Archivo modificado: `src/modules/ari/ari-ai-session.service.js`.
+### 7.1 Estado de los 4 repositorios (todos limpios y en `origin/main`)
+1. **`ariana-vozlab`** (`https://github.com/johntellojohn/ariana-vozlab.git`, rama `main`, commit **`c92a706`**):
+   - Incluye Fase 1 + Fase 2 + Modo Local `$0` + CUDA GPU `float16` + Piper streaming + Ollama local + arranque nativo SSL `:249` en Windows + normalización `/v1` + filtro anti-Markdown TTS (`clean_text_for_tts`) + regla de voz breve (`15 passed` en pytest).
+   - **Servidor activo:** Windows `DESKTOP-74SUS70` (`192.168.100.33`, **RTX 5070 Ti 16 GB VRAM**) en `C:\servicios\ariana-vozlab` (puerto TCP `249` vía Fortinet → `https://sigcenter.ddns.net:249`).
+   - **Copia antigua en `ubuntuserver`:** contenedores Docker de `/opt/ariana-vozlab` ya detenidos y eliminados.
+2. **`eva`** (rama `main`, commit **`a1dda24b1`**):
+   - Fase 3 + migraciones `000002`, `000003`, `000004` + persistencia de voces Piper en `/centro-calls` y `/campania-calls` (`39 passed, 232 assertions`).
+3. **`ariana-voice`** (rama `main`, commit **`f5b9ca3`**):
+   - Desplegado y reconstruido en `ubuntuserver` (`/opt/ariana-voice`).
+4. **`ariana-asterisk`** (rama `main`, commit **`a76fdd5`**):
+   - Desplegado y reconstruido en `ubuntuserver` (`/opt/ariana-asterisk`).
 
-> **Importante antes de cambiar de PC:** si quieres continuar Fase 3 desde otra máquina, sube primero los cambios locales de `eva`, `ariana-voice` y `ariana-asterisk` a una rama nueva (ej. `git checkout -b feat/ariana-vozlab`) para no depender de una sola computadora.
-
-### 7.2 Checklist rápido para retomar justo aquí
-1. **En `ubuntuserver` (`/opt/ariana-vozlab`)**: confirmar que `docker compose up -d --build` terminó y ambos contenedores (`ariana-vozlab-gateway` y `ariana-vozlab-ssl`) están `Up (healthy)`.
-2. **En `https://sigcenter.ddns.net:249/admin`**: probar **Simulador Voz (Mic)** en Modo Local `$0` (`Faster-Whisper` `base`/`small` + `Piper` `es_MX-claude-high`) y revisar tiempos en **Peticiones & Tráfico**.
-3. **Despliegue de Fase 3 (orden seguro)**:
-   - Primero desplegar `ariana-voice` y `ariana-asterisk` (compatible 100% con llamadas OpenAI actuales).
-   - Luego desplegar `eva`, crear la integración `ARIANA_VOZLAB` (URL `https://sigcenter.ddns.net:249` + Token Bearer de `/admin`) y activar en **1 solo agente de prueba**.
+### 7.2 Checklist rápido para retomar desde casa
+1. **Conectar por SSH/escritorio a la PC RTX (`192.168.100.33`):** confirmar en `C:\servicios\ariana-vozlab` que `large-v3-turbo` terminó de descargar (`[vozlab:warmup] Faster-Whisper 'large-v3-turbo' cargado en RAM`) o volver temporalmente a `small` en `https://sigcenter.ddns.net:249/admin`.
+2. **Dejar `ariana-vozlab` persistente en segundo plano** (Task Scheduler / servicio Windows) para que no se detenga al cerrar SSH.
+3. **En EVA (`https://arianaoficial.sigcrm.pro`):**
+   - En `/centro-calls`, seleccionar la voz de Piper deseada (`Sofia MX` / `David ES`) y confirmar que se mantiene al recargar.
+   - En `/agentes` (agente de prueba), subir el **LLM Principal (Razonamiento)** de `gpt-4o-mini` a un modelo más preciso (`gpt-4.1` / `gpt-4o` / `deepseek-chat`).
+4. **Probar llamada real WhatsApp WebRTC + Troncal PBX** y verificar en `https://sigcenter.ddns.net:249/admin` (`Peticiones & Trafico`) los tiempos `stt_ms`, `llm_ms`, `tts_ms` y `total_ms` sin asteriscos.
