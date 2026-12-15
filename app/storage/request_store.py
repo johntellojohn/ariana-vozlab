@@ -133,7 +133,7 @@ class RequestLogStore:
                 SELECT
                     COUNT(*) AS total_requests,
                     SUM(CASE WHEN status = 'error' THEN 1 ELSE 0 END) AS error_count,
-                    ROUND(AVG(CASE WHEN total_ms > 0 THEN total_ms END), 0) AS avg_total_ms
+                    ROUND(AVG(CASE WHEN request_type = 'voice_turn' AND total_ms > 0 THEN total_ms END), 0) AS avg_total_ms
                 FROM request_logs
                 """
             ).fetchone()

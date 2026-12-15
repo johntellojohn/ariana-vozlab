@@ -50,7 +50,9 @@ class SileroOrRmsVad:
 
         self._ort_session: Optional[object] = None
         self._ort_state = np.zeros((2, 1, 128), dtype=np.float32)
+        self._ort_context = np.zeros((1, 64), dtype=np.float32)
         self._ort_sr = np.array(16000, dtype=np.int64)
+        self._pre_roll: list[bytes] = []
         self._load_silero_if_present()
 
     def _load_silero_if_present(self) -> None:
@@ -74,20 +76,26 @@ class SileroOrRmsVad:
     def reset(self) -> None:
         self._pending.clear()
         self._speech_buffer.clear()
+        self._pre_roll.clear()
         self._in_speech = False
         self._silence_ms = 0.0
         self._speech_ms = 0.0
         self._ort_state = np.zeros((2, 1, 128), dtype=np.float32)
+        self._ort_context = np.zeros((1, 64), dtype=np.float32)
 
     def _frame_probability(self, frame_bytes: bytes) -> float:
         if self._ort_session is not None:
             audio = np.frombuffer(frame_bytes, dtype=np.int16).astype(np.float32) / 32768.0
+            chunk = audio.reshape(1, -1)
+            # Silero VAD v5 expects 64 trailing context samples prepended to each 512-sample chunk.
+            model_input = np.concatenate([self._ort_context, chunk], axis=1)
             ort_inputs = {
-                "input": audio.reshape(1, -1),
+                "input": model_input,
                 "state": self._ort_state,
                 "sr": self._ort_sr,
             }
             out, new_state = self._ort_session.run(None, ort_inputs)  # type: ignore[attr-defined]
+            self._ort_context = model_input[:, -64:]
             self._ort_state = new_state
             return float(np.squeeze(out))
 
@@ -118,6 +126,9 @@ class SileroOrRmsVad:
                     self._silence_ms = 0.0
                     self._speech_ms = frame_ms
                     self._speech_buffer.clear()
+                    for prev_frame in self._pre_roll:
+                        self._speech_buffer.extend(prev_frame)
+                    self._pre_roll.clear()
                     result.speech_started = True
                 else:
                     self._silence_ms = 0.0
@@ -134,6 +145,10 @@ class SileroOrRmsVad:
                     self._silence_ms = 0.0
                     self._speech_ms = 0.0
                     self._speech_buffer.clear()
+            else:
+                self._pre_roll.append(frame)
+                if len(self._pre_roll) > 3:
+                    self._pre_roll.pop(0)
 
         result.is_speaking = self._in_speech
         return result

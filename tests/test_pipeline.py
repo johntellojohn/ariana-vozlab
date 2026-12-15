@@ -245,3 +245,39 @@ def test_local_mode_zero_cost_config_voices_and_eva_key_forwarding(tmp_path: Pat
         await session.close()
 
     asyncio.run(check_forwarded_key())
+
+
+def test_silero_vad_v5_uses_context_and_summary_ignores_session_duration(tmp_path: Path) -> None:
+    vad = SileroOrRmsVad(threshold=0.5, min_silence_ms=160)
+    captured_shapes: list[tuple[int, ...]] = []
+
+    class FakeOrtSession:
+        def run(self, _: Any, inputs: dict[str, Any]) -> tuple[np.ndarray, np.ndarray]:
+            inp = inputs["input"]
+            captured_shapes.append(tuple(inp.shape))
+            prob = 0.9 if float(np.max(np.abs(inp))) > 0.1 else 0.01
+            return np.array([[prob]], dtype=np.float32), np.zeros((2, 1, 128), dtype=np.float32)
+
+    vad._ort_session = FakeOrtSession()
+    vad._ort_context = np.zeros((1, 64), dtype=np.float32)
+
+    loud = (np.full(512, 9000, dtype=np.int16)).tobytes()
+    quiet = (np.zeros(512, dtype=np.int16)).tobytes()
+
+    started = False
+    ended = False
+    for _ in range(7):
+        res = vad.process_pcm16_16k(loud)
+        started = started or res.speech_started
+    for _ in range(8):
+        res = vad.process_pcm16_16k(quiet)
+        ended = ended or res.speech_ended
+
+    assert started is True
+    assert ended is True
+    assert captured_shapes and all(shape == (1, 576) for shape in captured_shapes)
+
+    store = RequestLogStore(tmp_path)
+    store.record(request_type="ws_web_end", status="ok", total_ms=600000)
+    store.record(request_type="voice_turn", status="ok", total_ms=950)
+    assert store.metrics_summary()["avg_total_ms"] == 950
