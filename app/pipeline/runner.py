@@ -111,6 +111,15 @@ class VoicePipelineSession:
         session_key = (self.llm_api_key or "").strip()
         session_base = (self.llm_base_url or "").strip() or None
 
+        if provider == "ollama":
+            ollama_base = session_base or str(llm_cfg.get("ollama_base_url", "http://127.0.0.1:11434/v1")).strip()
+            return StreamingLlmRouter(
+                provider="ollama",
+                model=model,
+                api_key=session_key or "ollama",
+                base_url=ollama_base,
+            )
+
         if provider == "deepseek":
             api_key = session_key or str(llm_cfg.get("deepseek_api_key", "")).strip()
             if not api_key:

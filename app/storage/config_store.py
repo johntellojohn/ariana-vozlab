@@ -117,6 +117,7 @@ class EncryptedConfigStore:
                 "model": "gpt-4o-mini",
                 "openai_api_key": "",
                 "deepseek_api_key": "",
+                "ollama_base_url": "http://127.0.0.1:11434/v1",
             },
             "tts": {
                 "provider": "elevenlabs",

@@ -8,6 +8,7 @@ __pycache__/
 venv/
 data/
 logs/
+models/
 tmp/
 nginx/certs/*
 !nginx/certs/.gitkeep

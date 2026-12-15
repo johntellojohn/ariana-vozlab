@@ -5,7 +5,9 @@ from __future__ import annotations
 import asyncio
 import io
 import json
+import logging
 import os
+import sys
 import threading
 import time
 from pathlib import Path
@@ -18,9 +20,15 @@ from openai import AsyncOpenAI
 
 from app.pipeline.audio_utils import pcm16_to_wav
 
+logger = logging.getLogger("uvicorn.error")
+
 _WHISPER_CACHE: dict[str, Any] = {}
 _WHISPER_LOCK = threading.Lock()
+_CUDA_DLL_REGISTERED = False
 _SUPPORTED_WHISPER_MODELS = {"tiny", "base", "small", "medium", "large-v3-turbo", "large-v3"}
+DEFAULT_WHISPER_PROMPT = (
+    "Ariana, clínica, cita médica, agendamiento, consulta, especialidad, oftalmología, odontología."
+)
 
 TranscriptCallback = Callable[[str, int], Awaitable[None]]
 SpeechStartedCallback = Callable[[], Awaitable[None]]
@@ -216,6 +224,55 @@ def _whisper_download_root(models_dir: Path | None = None) -> Path:
     return fallback
 
 
+def _register_windows_cuda_dll_dirs() -> None:
+    """Register pip-installed NVIDIA CUDA/cuDNN DLL folders on Windows so ctranslate2 finds them."""
+    global _CUDA_DLL_REGISTERED
+    if _CUDA_DLL_REGISTERED or sys.platform != "win32":
+        _CUDA_DLL_REGISTERED = True
+        return
+    _CUDA_DLL_REGISTERED = True
+
+    candidate_roots = [Path(p) for p in sys.path if p]
+    for root in candidate_roots:
+        nvidia_dir = root / "nvidia"
+        if not nvidia_dir.is_dir():
+            continue
+        for bin_dir in nvidia_dir.glob("*/bin"):
+            if not bin_dir.is_dir():
+                continue
+            bin_str = str(bin_dir)
+            try:
+                if hasattr(os, "add_dll_directory"):
+                    os.add_dll_directory(bin_str)
+            except OSError:
+                pass
+            if bin_str not in os.environ.get("PATH", ""):
+                os.environ["PATH"] = bin_str + os.pathsep + os.environ.get("PATH", "")
+
+
+def resolve_whisper_device_and_compute() -> tuple[str, str]:
+    """Select CUDA float16 automatically when an NVIDIA GPU is available, else CPU int8."""
+    _register_windows_cuda_dll_dirs()
+    requested_device = os.environ.get("VOZLAB_STT_DEVICE", "auto").strip().lower()
+    requested_compute = os.environ.get("VOZLAB_STT_COMPUTE_TYPE", "auto").strip().lower()
+
+    if requested_device == "cpu":
+        return "cpu", (requested_compute if requested_compute != "auto" else "int8")
+
+    has_cuda = False
+    try:
+        import ctranslate2
+
+        has_cuda = ctranslate2.get_cuda_device_count() > 0
+    except Exception:
+        has_cuda = False
+
+    if requested_device == "cuda" or (requested_device == "auto" and has_cuda):
+        return "cuda", (requested_compute if requested_compute != "auto" else "float16")
+
+    return "cpu", (requested_compute if requested_compute != "auto" else "int8")
+
+
 def _get_whisper_model(model_size: str, models_dir: Path | None = None) -> Any:
     resolved = normalize_whisper_model(model_size)
     with _WHISPER_LOCK:
@@ -223,16 +280,38 @@ def _get_whisper_model(model_size: str, models_dir: Path | None = None) -> Any:
         if cached is not None:
             return cached
 
+        device, compute_type = resolve_whisper_device_and_compute()
         from faster_whisper import WhisperModel
 
+        download_root = str(_whisper_download_root(models_dir))
         threads = min(4, max(1, os.cpu_count() or 2))
+
+        if device == "cuda":
+            try:
+                instance = WhisperModel(
+                    resolved,
+                    device="cuda",
+                    compute_type=compute_type,
+                    download_root=download_root,
+                )
+                logger.info("[vozlab:stt] Faster-Whisper '%s' cargado en GPU CUDA (%s)", resolved, compute_type)
+                _WHISPER_CACHE[resolved] = instance
+                return instance
+            except Exception as exc:
+                logger.warning(
+                    "[vozlab:stt] No se pudo inicializar Whisper en CUDA (%s); usando CPU int8: %s",
+                    compute_type,
+                    exc,
+                )
+
         instance = WhisperModel(
             resolved,
             device="cpu",
             compute_type="int8",
             cpu_threads=threads,
-            download_root=str(_whisper_download_root(models_dir)),
+            download_root=download_root,
         )
+        logger.info("[vozlab:stt] Faster-Whisper '%s' cargado en CPU (int8)", resolved)
         _WHISPER_CACHE[resolved] = instance
         return instance
 
@@ -269,6 +348,7 @@ def _transcribe_local_sync(
         return "", 1
     model = _get_whisper_model(model_size, models_dir=models_dir)
     iso_lang = (language or "es").split("-")[0].lower()
+    initial_prompt = os.environ.get("VOZLAB_WHISPER_PROMPT", DEFAULT_WHISPER_PROMPT).strip() or None
     segments, _ = model.transcribe(
         samples,
         language=iso_lang or "es",
@@ -277,6 +357,7 @@ def _transcribe_local_sync(
         temperature=0.0,
         vad_filter=False,
         condition_on_previous_text=False,
+        initial_prompt=initial_prompt,
         no_speech_threshold=0.6,
         log_prob_threshold=-1.0,
     )

@@ -65,7 +65,8 @@ class StreamingLlmRouter:
         self.provider = (provider or "openai").strip().lower()
         self.model = (model or "gpt-4o-mini").strip()
         resolved_base = self._normalize_base_url(base_url, self.provider)
-        self.client = AsyncOpenAI(api_key=api_key, base_url=resolved_base)
+        resolved_key = (api_key or "").strip() or ("ollama" if self.provider == "ollama" else "")
+        self.client = AsyncOpenAI(api_key=resolved_key, base_url=resolved_base)
 
     @staticmethod
     def _normalize_base_url(base_url: str | None, provider: str) -> str | None:
@@ -76,7 +77,11 @@ class StreamingLlmRouter:
                     clean = clean[: -len(suffix)]
                     break
             return clean.rstrip("/") or None
-        return "https://api.deepseek.com/v1" if provider == "deepseek" else None
+        if provider == "deepseek":
+            return "https://api.deepseek.com/v1"
+        if provider == "ollama":
+            return "http://127.0.0.1:11434/v1"
+        return None
 
     async def stream_turn(
         self,

@@ -303,3 +303,38 @@ def test_whisper_hallucination_filter_and_sustained_vad_speech_started() -> None
     assert vad.process_pcm16_16k(loud).speech_started is False
     # 3rd consecutive voiced frame (~96ms) triggers sustained speech_started
     assert vad.process_pcm16_16k(loud).speech_started is True
+
+
+def test_ollama_llm_router_cuda_device_resolution_and_piper_streaming(monkeypatch: Any) -> None:
+    from types import SimpleNamespace
+    from app.pipeline.llm_router import StreamingLlmRouter
+    from app.pipeline.stt_router import resolve_whisper_device_and_compute
+    from app.pipeline.tts_router import StreamingTtsRouter
+
+    ollama = StreamingLlmRouter(provider="ollama", model="qwen2.5:14b", api_key="")
+    assert str(ollama.client.base_url).rstrip("/") == "http://127.0.0.1:11434/v1"
+    assert ollama.client.api_key == "ollama"
+
+    monkeypatch.setenv("VOZLAB_STT_DEVICE", "cpu")
+    dev, comp = resolve_whisper_device_and_compute()
+    assert (dev, comp) == ("cpu", "int8")
+    monkeypatch.delenv("VOZLAB_STT_DEVICE", raising=False)
+
+    class FakePiperVoice:
+        def synthesize(self, text: str, syn_cfg: Any):
+            pcm = (np.ones(441, dtype=np.int16) * 500).tobytes()
+            yield SimpleNamespace(audio_int16_bytes=pcm, sample_rate=22050)
+            yield SimpleNamespace(audio_int16_bytes=pcm, sample_rate=22050)
+
+    router = StreamingTtsRouter({"tts": {"provider": "piper", "default_voice": "es_MX-claude-high"}, "llm": {}})
+
+    async def collect() -> list[bytes]:
+        out: list[bytes] = []
+        with patch("app.pipeline.tts_router._get_piper_voice", return_value=FakePiperVoice()):
+            async for chunk in router.stream_pcm24k(text="Hola prueba streaming", voice="es_MX-claude-high", speed=1.0):
+                out.append(chunk)
+        return out
+
+    chunks = asyncio.run(collect())
+    assert len(chunks) == 2
+    assert all(len(c) > 0 for c in chunks)

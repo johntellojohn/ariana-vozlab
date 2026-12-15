@@ -204,8 +204,8 @@ Si cambias de computadora, abre este documento para saber exactamente dónde est
 
 ### 7.1 Estado de los 4 repositorios
 1. **`ariana-vozlab`** (`https://github.com/johntellojohn/ariana-vozlab.git`, rama `main`):
-   - **Todo lo de Fase 1 + Fase 2 + Modo Local `$0` ya está subido a GitHub**.
-   - Desplegado en el servidor Ubuntu en `/opt/ariana-vozlab` (puerto público HTTPS `:249`, certificados copiados desde `/opt/ariana-voice/nginx/certs/`).
+   - **Todo lo de Fase 1 + Fase 2 + Modo Local `$0` + CUDA GPU automático + Piper streaming + Ollama local + arranque nativo SSL `:249` en Windows ya está subido a GitHub**.
+   - **Despliegue objetivo (único servidor todo-en-uno):** Windows `DESKTOP-74SUS70` con **RTX 5070 Ti (16 GB VRAM)** en `C:\servicios\ariana-vozlab` (puerto `249` con HTTPS/WSS nativo vía `scripts/setup-windows.ps1` y `scripts/start-windows.ps1`, eliminando la copia CPU de `ubuntuserver`).
 2. **`eva`** (cambios de Fase 3 **solo en la máquina original, sin commit/push todavía**):
    - Archivos modificados: `AiAgentLlmRuntimeResolver.php`, `AiAgentConfigurationService.php`, `AgentesComponent.php`, `InteractsWithAgentCatalogAndCore.php`, `configuracion.blade.php`, `CallVoiceProfileService.php`, `AiAgentVoiceRuntimePayloadFactory.php`, `TrunkCallAiSessionService.php`, `AiAgentVoiceToolService.php`, `CampaniaCallOutboundService.php`, `CentroCallsComponent.php`, `centro-calls-component.blade.php`, `CallVoicePreviewController.php`, `AiAgentVoiceCallSessionServiceTest.php`.
 3. **`ariana-voice`** (cambio de Fase 3 **solo en la máquina original, sin commit/push todavía**):

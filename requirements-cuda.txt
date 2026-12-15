@@ -1,0 +1,4 @@
+# Librerias CUDA 12 para acelerar Faster-Whisper (ctranslate2) en GPU NVIDIA sobre Windows/Linux
+# sin necesidad de instalar el CUDA Toolkit completo de 3 GB.
+nvidia-cublas-cu12==12.9.2.10
+nvidia-cudnn-cu12==9.29.0.40

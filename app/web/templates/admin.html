@@ -154,12 +154,15 @@
                     <h4>LLM Texto (Cerebro) <span id="llm_badge" class="status-dot"></span></h4>
                     <p style="font-size:11px;color:var(--muted);margin:0 0 8px;">Las llamadas desde EVA envian automaticamente la API Key del agente. Configurala aqui solo para el Simulador Web o respaldo.</p>
                     <label>Proveedor LLM por defecto</label>
-                    <select id="llm_provider">
+                    <select id="llm_provider" onchange="onLlmProviderChange()">
                         <option value="openai">OpenAI</option>
                         <option value="deepseek">DeepSeek</option>
+                        <option value="ollama">Ollama Local ($0)</option>
                     </select>
                     <label>Modelo LLM por defecto</label>
-                    <input id="llm_model" type="text" placeholder="gpt-4o-mini">
+                    <input id="llm_model" type="text" placeholder="gpt-4o-mini (o qwen2.5:14b en Ollama)">
+                    <label>URL Ollama (solo si usas Ollama Local)</label>
+                    <input id="ollama_base_url" type="text" placeholder="http://127.0.0.1:11434/v1">
                     <label>OpenAI API Key (dejar vacio para conservar actual)</label>
                     <input id="openai_api_key" type="password" placeholder="sk-...">
                     <label>DeepSeek API Key (dejar vacio para conservar actual)</label>
@@ -482,10 +485,14 @@
                 : (c.stt?.api_key_configured ? 'Configurada (' + c.stt.api_key_masked + ')' : 'Sin clave');
             document.getElementById('stt_badge').className = 'status-dot ' + ((sttLocal || c.stt?.api_key_configured) ? 'ok' : 'warn');
 
-            document.getElementById('llm_provider').value = c.llm?.provider || 'openai';
+            const llmProv = c.llm?.provider || 'openai';
+            document.getElementById('llm_provider').value = llmProv;
             document.getElementById('llm_model').value = c.llm?.model || 'gpt-4o-mini';
-            const llmOk = c.llm?.openai_api_key_configured || c.llm?.deepseek_api_key_configured;
-            document.getElementById('llm_badge').textContent = llmOk ? 'Configurada' : 'Opcional (EVA envia clave)';
+            document.getElementById('ollama_base_url').value = c.llm?.ollama_base_url || 'http://127.0.0.1:11434/v1';
+            const llmOk = llmProv === 'ollama' || c.llm?.openai_api_key_configured || c.llm?.deepseek_api_key_configured;
+            document.getElementById('llm_badge').textContent = llmProv === 'ollama'
+                ? 'Ollama Local ($0)'
+                : (llmOk ? 'Configurada' : 'Opcional (EVA envia clave)');
             document.getElementById('llm_badge').className = 'status-dot ' + (llmOk ? 'ok' : 'warn');
 
             const ttsProv = c.tts?.provider || 'elevenlabs';
@@ -498,6 +505,14 @@
             const ttsOk = ttsLocal || c.tts?.elevenlabs_api_key_configured || c.tts?.cartesia_api_key_configured || (ttsProv === 'openai' && c.llm?.openai_api_key_configured);
             document.getElementById('tts_badge').textContent = ttsLocal ? 'Local ($0 CPU)' : (ttsOk ? 'Configurada' : 'Sin clave');
             document.getElementById('tts_badge').className = 'status-dot ' + (ttsOk ? 'ok' : 'warn');
+        }
+
+        function onLlmProviderChange() {
+            const p = document.getElementById('llm_provider').value;
+            const m = document.getElementById('llm_model');
+            if (p === 'ollama' && (!m.value || m.value === 'gpt-4o-mini' || m.value === 'deepseek-chat')) m.value = 'qwen2.5:14b';
+            if (p === 'openai' && (!m.value || m.value.includes(':'))) m.value = 'gpt-4o-mini';
+            if (p === 'deepseek' && (!m.value || m.value.includes(':') || m.value === 'gpt-4o-mini')) m.value = 'deepseek-chat';
         }
 
         function onSttProviderChange() {
@@ -548,6 +563,7 @@
                 llm: {
                     provider: document.getElementById('llm_provider').value,
                     model: document.getElementById('llm_model').value.trim(),
+                    ollama_base_url: document.getElementById('ollama_base_url').value.trim() || 'http://127.0.0.1:11434/v1',
                     openai_api_key: document.getElementById('openai_api_key').value.trim(),
                     deepseek_api_key: document.getElementById('deepseek_api_key').value.trim(),
                 },

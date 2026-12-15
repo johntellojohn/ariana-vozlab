@@ -58,8 +58,13 @@ class SileroOrRmsVad:
     def _load_silero_if_present(self) -> None:
         if ort is None:
             return
-        model_path = os.environ.get("SILERO_VAD_MODEL_PATH", "/app/models/silero_vad.onnx")
-        if not model_path or not Path(model_path).is_file():
+        candidates = [
+            os.environ.get("SILERO_VAD_MODEL_PATH", "").strip(),
+            "./models/silero_vad.onnx",
+            "/app/models/silero_vad.onnx",
+        ]
+        model_path = next((p for p in candidates if p and Path(p).is_file()), "")
+        if not model_path:
             return
         try:
             opts = ort.SessionOptions()

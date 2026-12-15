@@ -200,9 +200,38 @@ class StreamingTtsRouter:
             yield chunk
 
     async def _stream_piper_pcm24(self, text: str, voice_name: str, speed: float) -> AsyncIterator[bytes]:
-        chunks = await asyncio.to_thread(_synthesize_piper_pcm24_chunks, text, voice_name, speed)
-        for chunk in chunks:
-            yield chunk
+        loop = asyncio.get_running_loop()
+        queue: asyncio.Queue[Optional[bytes | BaseException]] = asyncio.Queue()
+
+        def worker() -> None:
+            try:
+                from piper_tts import SynthesisConfig
+
+                voice = _get_piper_voice(voice_name)
+                length_scale = round(1.0 / max(0.5, min(1.5, float(speed or 1.0))), 3)
+                syn_cfg = SynthesisConfig(length_scale=length_scale)
+                for audio_chunk in voice.synthesize(text, syn_cfg):
+                    pcm_bytes = audio_chunk.audio_int16_bytes
+                    if not pcm_bytes:
+                        continue
+                    if int(audio_chunk.sample_rate) != 24000:
+                        pcm_bytes = resample_pcm16(pcm_bytes, int(audio_chunk.sample_rate), 24000)
+                    if pcm_bytes:
+                        loop.call_soon_threadsafe(queue.put_nowait, pcm_bytes)
+            except BaseException as exc:
+                loop.call_soon_threadsafe(queue.put_nowait, exc)
+            finally:
+                loop.call_soon_threadsafe(queue.put_nowait, None)
+
+        threading.Thread(target=worker, daemon=True).start()
+
+        while True:
+            item = await queue.get()
+            if item is None:
+                break
+            if isinstance(item, BaseException):
+                raise item
+            yield item
 
     async def _stream_elevenlabs_pcm24(self, text: str, voice_id: str, speed: float) -> AsyncIterator[bytes]:
         model_id = self.model or "eleven_flash_v2_5"
