@@ -245,7 +245,10 @@
                     </div>
                 </div>
             </div>
-            <div id="simStatus" style="font-size:12px;color:var(--muted);margin-bottom:8px;">Estado: desconectado</div>
+            <div style="display:flex;align-items:center;gap:12px;margin-bottom:8px;flex-wrap:wrap;">
+                <div id="simStatus" style="font-size:12px;color:var(--muted);">Estado: desconectado</div>
+                <progress id="simLevel" max="100" value="0" style="width:140px;height:10px;"></progress>
+            </div>
             <div id="simTranscript" style="background:var(--card-soft);border:1px solid var(--border);border-radius:10px;padding:12px;min-height:140px;max-height:280px;overflow-y:auto;font-size:13px;display:grid;gap:6px;"></div>
         </section>
 
@@ -395,11 +398,19 @@
                 simSilentGain.gain.value = 0;
                 simProcessor.onaudioprocess = (ev) => {
                     if (!simWs || simWs.readyState !== 1) return;
+                    const input = ev.inputBuffer.getChannelData(0);
+                    let peak = 0;
+                    for (let i = 0; i < input.length; i += 8) {
+                        const a = Math.abs(input[i]);
+                        if (a > peak) peak = a;
+                    }
+                    const meter = document.getElementById('simLevel');
+                    if (meter) meter.value = Math.min(100, Math.round(peak * 300));
                     const echoGuard = document.getElementById('sim_echo_guard')?.checked;
                     if (echoGuard && simAudioCtx && simAudioCtx.currentTime < simNextPlayTime + 0.25) {
                         return;
                     }
-                    const b64 = floatToPcm24Base64(ev.inputBuffer.getChannelData(0), simAudioCtx.sampleRate);
+                    const b64 = floatToPcm24Base64(input, simAudioCtx.sampleRate);
                     simWs.send(JSON.stringify({ type: 'input_audio_buffer.append', audio: b64 }));
                     simFramesSent += 1;
                     if (simFramesSent % 10 === 1) {
@@ -414,12 +425,15 @@
             simWs.onmessage = (ev) => {
                 const msg = JSON.parse(ev.data);
                 if (msg.type === 'response.output_audio.delta' && msg.delta) {
+                    document.getElementById('simStatus').textContent = 'Estado: Ariana hablando...';
                     playPcm24Base64(msg.delta);
                 } else if (msg.type === 'input_audio_buffer.speech_started') {
                     document.getElementById('simStatus').textContent = 'Estado: voz detectada...';
                     if (simAudioCtx) simNextPlayTime = simAudioCtx.currentTime;
+                } else if (msg.type === 'input_audio_buffer.speech_stopped') {
+                    document.getElementById('simStatus').textContent = 'Estado: transcribiendo y pensando respuesta...';
                 } else if (msg.type === 'conversation.item.input_audio_transcription.completed') {
-                    document.getElementById('simStatus').textContent = 'Estado: generando respuesta...';
+                    document.getElementById('simStatus').textContent = 'Estado: generando voz de respuesta...';
                     appendSimLine('Tu', msg.transcript);
                 } else if (msg.type === 'response.output_audio_transcript.done') {
                     document.getElementById('simStatus').textContent = 'Estado: microfono activo (habla cuando quieras)';

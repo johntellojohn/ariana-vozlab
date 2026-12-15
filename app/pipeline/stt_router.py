@@ -295,3 +295,8 @@ async def transcribe_segment_local(
 ) -> tuple[str, int]:
     """Local zero-cost Faster-Whisper transcription executed off the event loop."""
     return await asyncio.to_thread(_transcribe_local_sync, pcm16_16k, model_size, language, models_dir)
+
+
+def warmup_local_stt(model_size: str = "base", models_dir: Path | None = None) -> None:
+    """Preload Faster-Whisper model weights into memory."""
+    _get_whisper_model(model_size, models_dir=models_dir)

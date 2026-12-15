@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import logging
 import re
 import time
 import uuid
@@ -22,6 +23,7 @@ from app.realtime_ws.protocol import (
     error_event,
     function_call_arguments_done_event,
     input_audio_speech_started_event,
+    input_audio_speech_stopped_event,
     input_transcription_completed_event,
     response_audio_delta_event,
     response_audio_done_event,
@@ -31,6 +33,8 @@ from app.realtime_ws.protocol import (
 )
 from app.storage.config_store import EncryptedConfigStore
 from app.storage.request_store import RequestLogStore
+
+logger = logging.getLogger("uvicorn.error")
 
 EmitFn = Callable[[dict[str, Any]], Awaitable[None]]
 
@@ -222,6 +226,7 @@ class VoicePipelineSession:
             await self._handle_speech_started()
         if vad_res.speech_ended:
             self._last_speech_end_at = time.monotonic()
+            await self.emit(input_audio_speech_stopped_event())
             if self.stt_live:
                 self.stt_live.mark_vad_speech_ended()
 
@@ -231,6 +236,7 @@ class VoicePipelineSession:
 
         # Queue segmented transcription off the WS receive loop so audio frames never back up.
         if vad_res.speech_ended and vad_res.speech_audio:
+            logger.info("[vozlab:vad] speech_ended call_id=%s bytes=%d", self.call_id or "web", len(vad_res.speech_audio))
             self._ensure_stt_worker()
             await self._stt_queue.put(vad_res.speech_audio)
 
@@ -260,13 +266,16 @@ class VoicePipelineSession:
         stt_ms = 0
 
         if stt_provider in ("local", "faster-whisper", "whisper"):
+            model_size = str(stt_cfg.get("model", "base"))
+            logger.info("[vozlab:stt] starting local faster-whisper model=%s bytes=%d", model_size, len(speech_audio))
             try:
                 text, stt_ms = await transcribe_segment_local(
                     pcm16_16k=speech_audio,
-                    model_size=str(stt_cfg.get("model", "base")),
+                    model_size=model_size,
                     language=self.language,
                 )
             except Exception as exc:
+                logger.exception("[vozlab:stt] local faster-whisper failed")
                 if not self._closed:
                     await self._handle_pipeline_error(f"Error en STT local (Faster-Whisper): {type(exc).__name__}: {exc}")
                 return
@@ -288,6 +297,7 @@ class VoicePipelineSession:
                     await self._handle_pipeline_error(f"Error en STT fallback: {type(exc).__name__}: {exc}")
                 return
 
+        logger.info("[vozlab:stt] finished provider=%s stt_ms=%d text=%r", stt_provider, stt_ms, text)
         if text and not self._closed:
             await self._handle_user_transcript(text, stt_ms)
 
@@ -466,10 +476,19 @@ class VoicePipelineSession:
                     total_ms=total_ms,
                     summary=final_transcript[:160] or "Tool call turno ejecutado",
                 )
+                logger.info(
+                    "[vozlab:turn] ok stt_ms=%d llm_ms=%d tts_ms=%d total_ms=%d text=%r",
+                    self._last_stt_ms,
+                    llm_ttft_ms,
+                    tts_ttfb_ms,
+                    total_ms,
+                    final_transcript[:120],
+                )
             except asyncio.CancelledError:
                 raise
             except Exception as exc:
-                await self._handle_pipeline_error(str(exc))
+                logger.exception("[vozlab:turn] error during response generation")
+                await self._handle_pipeline_error(f"{type(exc).__name__}: {exc}")
 
     async def _speak_phrase(
         self,

@@ -111,6 +111,12 @@ def _get_piper_voice(voice_name: str) -> Any:
         return voice
 
 
+def warmup_local_tts(voice_name: str = "es_MX-claude-high") -> None:
+    """Preload Piper voice model into memory."""
+    resolved = resolve_voice_id("piper", voice_name, "es_MX-claude-high")
+    _get_piper_voice(resolved)
+
+
 def _synthesize_piper_pcm24_chunks(text: str, voice_name: str, speed: float) -> list[bytes]:
     from piper_tts import SynthesisConfig
 

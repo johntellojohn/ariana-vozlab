@@ -27,6 +27,13 @@ def input_audio_speech_started_event() -> dict[str, Any]:
     }
 
 
+def input_audio_speech_stopped_event() -> dict[str, Any]:
+    return {
+        "type": "input_audio_buffer.speech_stopped",
+        "event_id": _evt_id(),
+    }
+
+
 def input_transcription_completed_event(transcript: str) -> dict[str, Any]:
     return {
         "type": "conversation.item.input_audio_transcription.completed",

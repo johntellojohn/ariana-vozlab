@@ -18,7 +18,7 @@ RUN pip install --upgrade pip && pip install -r requirements.txt
 RUN mkdir -p /app/models/piper /app/models/whisper \
     && (curl -fsSL "https://github.com/snakers4/silero-vad/raw/master/src/silero_vad/data/silero_vad.onnx" -o /app/models/silero_vad.onnx || true) \
     && (python -m piper_tts.download_voices --download-dir /app/models/piper es_MX-claude-high es_MX-ald-medium || true) \
-    && (python -c "from faster_whisper import WhisperModel; WhisperModel('base', device='cpu', compute_type='int8', download_root='/app/models/whisper')" || true)
+    && (python -c "from faster_whisper import WhisperModel; WhisperModel('base', device='cpu', compute_type='int8', download_root='/app/models/whisper'); WhisperModel('small', device='cpu', compute_type='int8', download_root='/app/models/whisper')" || true)
 
 COPY . .
 
