@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Portal Cliente · {{ service_name }}</title>
+    <link rel="stylesheet" href="/static/styles.css">
+    <style>
+        body {
+            min-height: 100vh;
+            margin: 0;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            padding: 20px;
+            background: radial-gradient(circle at 22% 18%, rgba(124, 58, 237, 0.24), transparent 44%),
+                        radial-gradient(circle at 80% 80%, rgba(6, 182, 212, 0.18), transparent 44%),
+                        #060a16;
+            color: #eef4ff;
+            font-family: Inter, system-ui, -apple-system, sans-serif;
+        }
+        .card-box {
+            width: 100%;
+            max-width: 420px;
+            background: rgba(13, 20, 38, 0.94);
+            border: 1px solid rgba(148, 163, 184, 0.22);
+            border-radius: 20px;
+            padding: 28px;
+            box-shadow: 0 28px 70px rgba(2, 6, 23, 0.65);
+        }
+        .field { margin-bottom: 13px; }
+        .field label { display: block; font-size: 0.78rem; font-weight: 700; color: #cbd5e1; margin-bottom: 5px; }
+        .field input {
+            width: 100%; box-sizing: border-box; padding: 10px 12px; border-radius: 10px;
+            border: 1px solid rgba(148, 163, 184, 0.26); background: rgba(8, 14, 28, 0.85); color: #f8fafc;
+        }
+        .btn-main {
+            width: 100%; border: none; border-radius: 11px; padding: 11px; font-weight: 800; color: #fff;
+            background: linear-gradient(135deg, #7c3aed, #2563eb); cursor: pointer;
+        }
+        .err {
+            display: none; padding: 10px 12px; border-radius: 10px; margin-bottom: 12px;
+            background: rgba(248, 113, 113, 0.14); border: 1px solid rgba(248, 113, 113, 0.45); color: #fecaca; font-size: 0.82rem;
+        }
+        .tabs { display: flex; gap: 6px; margin: 14px 0; }
+        .tab-btn {
+            flex: 1; padding: 8px; border-radius: 9px; border: 1px solid rgba(148, 163, 184, 0.22);
+            background: transparent; color: #94a3b8; font-weight: 700; cursor: pointer;
+        }
+        .tab-btn.active { background: rgba(124, 58, 237, 0.26); color: #fff; border-color: rgba(167, 139, 250, 0.6); }
+    </style>
+</head>
+<body>
+<div class="card-box">
+    <h2 style="margin:0 0 4px;">Portal Cliente · {{ service_name }}</h2>
+    <p style="margin:0 0 14px;color:#94a3b8;font-size:0.82rem;">Consulta tu consumo, conexiones activas y estado de cuenta. Los usuarios de EVA también pueden entrar con 1 clic desde <strong>Integraciones</strong>.</p>
+
+    {% if allow_public_registration %}
+    <div class="tabs">
+        <button type="button" class="tab-btn active" id="tl" onclick="sw('login')">Iniciar sesión</button>
+        <button type="button" class="tab-btn" id="tr" onclick="sw('register')">Crear cuenta</button>
+    </div>
+    {% endif %}
+
+    <div id="errBox" class="err"></div>
+
+    <form id="fLogin" onsubmit="doLogin(event)">
+        <div class="field"><label>Correo electrónico</label><input type="email" id="le" required placeholder="usuario@empresa.com"></div>
+        <div class="field"><label>Contraseña</label><input type="password" id="lp" required placeholder="••••••••"></div>
+        <button class="btn-main" type="submit">Entrar al Portal</button>
+    </form>
+
+    {% if allow_public_registration %}
+    <form id="fReg" style="display:none;" onsubmit="doReg(event)">
+        <div class="field"><label>Nombre</label><input type="text" id="rn" required placeholder="Tu nombre"></div>
+        <div class="field"><label>Empresa / Organización</label><input type="text" id="ro" required placeholder="Nombre de tu empresa"></div>
+        <div class="field"><label>Correo electrónico</label><input type="email" id="re" required placeholder="usuario@empresa.com"></div>
+        <div class="field"><label>Contraseña (mín. 8 caracteres)</label><input type="password" id="rp" required minlength="8" placeholder="••••••••"></div>
+        <button class="btn-main" type="submit">Crear cuenta</button>
+    </form>
+    {% endif %}
+
+    <div style="margin-top:16px;text-align:center;font-size:0.78rem;color:#64748b;">
+        <a href="/login" style="color:#94a3b8;text-decoration:none;">Acceso Administrador</a>
+    </div>
+</div>
+<script>
+function sw(t) {
+    document.getElementById('fLogin').style.display = t === 'login' ? '' : 'none';
+    const fr = document.getElementById('fReg');
+    if (fr) fr.style.display = t === 'register' ? '' : 'none';
+    document.getElementById('tl')?.classList.toggle('active', t === 'login');
+    document.getElementById('tr')?.classList.toggle('active', t === 'register');
+}
+function showErr(m) { const e = document.getElementById('errBox'); e.textContent = m; e.style.display = 'block'; }
+async function doLogin(e) {
+    e.preventDefault();
+    const r = await fetch('/portal/api/login', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({email:le.value, password:lp.value})});
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) return showErr(d.detail || 'Error al iniciar sesión.');
+    window.location.href = '/portal';
+}
+async function doReg(e) {
+    e.preventDefault();
+    const r = await fetch('/portal/api/register', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({name:rn.value, org_name:ro.value, email:re.value, password:rp.value})});
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) return showErr(d.detail || 'Error al registrar cuenta.');
+    window.location.href = '/portal';
+}
+</script>
+</body>
+</html>

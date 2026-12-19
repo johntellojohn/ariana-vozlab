@@ -24,6 +24,7 @@
         <button class="nav-item" data-view="billing">💳 &nbsp;Consumo y Facturación</button>
         <button class="nav-item" data-view="logs">≡ &nbsp;Logs y Auditoría</button>
         <button class="nav-item" data-view="playground">🎧 &nbsp;Voice Playground</button>
+        <button class="nav-item" data-view="oauth">🔐 &nbsp;OAuth y Clientes</button>
         <div class="nav-sep"></div>
         <a class="nav-item" href="/docs" target="_blank">📘 &nbsp;Documentación API ↗</a>
         <button class="nav-item" data-view="settings">⚙ &nbsp;Configuración</button>
@@ -619,6 +620,78 @@
               <input id="sec_new_pass" type="password" class="input" />
             </div>
             <button class="btn btn-primary" onclick="changeAdminPassword()">Actualizar credenciales</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== OAUTH & ORGANIZACIONES ==================== -->
+      <section id="view-oauth" class="view-panel">
+        <div class="section-header">
+          <div>
+            <h1 class="section-title">OAuth 2.0, SSO y Organizaciones</h1>
+            <p class="section-sub">Controla el acceso de clientes al Portal (/portal), el registro público y las aplicaciones OAuth autorizadas.</p>
+          </div>
+          <div style="display:flex; gap:10px;">
+            <a href="/portal/login" target="_blank" class="btn">Abrir Portal Cliente ↗</a>
+            <button class="btn btn-primary" onclick="openCreateOAuthAppModal()">+ App OAuth externa</button>
+          </div>
+        </div>
+
+        <div class="card" style="margin-bottom:16px;">
+          <h3 style="margin-top:0; font-size:15px;">Políticas de Acceso y Alta Automática</h3>
+          <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap:14px; align-items:end;">
+            <label style="display:flex; align-items:center; gap:10px; cursor:pointer;">
+              <input type="checkbox" id="ps_allow_reg" />
+              <span><strong>Permitir registro público</strong> (empresas independientes fuera de EVA)</span>
+            </label>
+            <div class="field">
+              <label>Modalidad por defecto para demos EVA</label>
+              <select id="ps_eva_mode" class="input">
+                <option value="postpaid">Postpago (postpaid)</option>
+                <option value="prepaid">Prepago (prepaid)</option>
+                <option value="demo">Demo limitado</option>
+              </select>
+            </div>
+            <div>
+              <button class="btn btn-primary" onclick="savePlatformSettings()">Guardar políticas</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="card" style="margin-bottom:16px;">
+          <h3 style="margin-top:0; font-size:15px;">Organizaciones y Entornos Conectados</h3>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Organización</th>
+                  <th>Tipo</th>
+                  <th>Dominio / Origen</th>
+                  <th>Modalidad</th>
+                  <th>Usuarios</th>
+                  <th>Llaves activas</th>
+                </tr>
+              </thead>
+              <tbody id="oauthOrgsBody"><tr><td colspan="6" class="muted">Cargando...</td></tr></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="card">
+          <h3 style="margin-top:0; font-size:15px;">Aplicaciones OAuth 2.0 Registradas</h3>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Aplicación</th>
+                  <th>Client ID</th>
+                  <th>Redirect URIs permitidos</th>
+                  <th>Tipo</th>
+                  <th>Acciones</th>
+                </tr>
+              </thead>
+              <tbody id="oauthClientsBody"><tr><td colspan="5" class="muted">Cargando...</td></tr></tbody>
+            </table>
           </div>
         </div>
       </section>

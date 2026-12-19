@@ -79,12 +79,132 @@ function switchView(name) {
   if (name === 'billing') loadBilling();
   if (name === 'logs') loadLogs();
   if (name === 'playground') initPlaygroundSelects();
+  if (name === 'oauth') loadOAuthSection();
   if (name === 'settings') loadServerConfig();
 }
 
 document.querySelectorAll('.nav-item[data-view]').forEach((btn) => {
   btn.addEventListener('click', () => switchView(btn.dataset.view));
 });
+
+async function loadOAuthSection() {
+  try {
+    const [ps, orgs, apps] = await Promise.all([
+      api('/admin/api/platform-settings'),
+      api('/admin/api/organizations'),
+      api('/admin/api/oauth-clients'),
+    ]);
+    const s = ps.settings || {};
+    const cb = document.getElementById('ps_allow_reg');
+    const sel = document.getElementById('ps_eva_mode');
+    if (cb) cb.checked = Boolean(s.allow_public_registration);
+    if (sel) sel.value = s.default_eva_billing_mode || 'postpaid';
+
+    const ob = document.getElementById('oauthOrgsBody');
+    const orgItems = orgs.items || [];
+    if (ob) {
+      ob.innerHTML = orgItems.length ? orgItems.map((o) => `
+        <tr>
+          <td><strong>${esc(o.name)}</strong><div class="muted" style="font-size:11px;">${esc(o.slug)}</div></td>
+          <td><span class="badge">${esc(o.account_type)}</span></td>
+          <td class="mono">${esc(o.tenant_domain || '-')}</td>
+          <td><span class="badge">${esc(o.billing_mode)}</span></td>
+          <td>${o.members_count || 0}</td>
+          <td>${o.active_keys_count || 0} / ${o.keys_count || 0}</td>
+        </tr>
+      `).join('') : '<tr><td colspan="6" class="muted">Sin organizaciones conectadas aún.</td></tr>';
+    }
+
+    const ab = document.getElementById('oauthClientsBody');
+    const appItems = apps.items || [];
+    if (ab) {
+      ab.innerHTML = appItems.length ? appItems.map((a) => `
+        <tr>
+          <td><strong>${esc(a.name)}</strong><div class="muted" style="font-size:11px;">${esc(a.description || '')}</div></td>
+          <td class="mono">${esc(a.client_id)}</td>
+          <td class="mono" style="font-size:11px; max-width:340px; word-break:break-all;">${esc(a.allowed_redirect_patterns)}</td>
+          <td><span class="badge">${a.is_first_party ? 'First-party (EVA)' : 'Externa'}</span></td>
+          <td>${a.is_first_party ? '<span class="muted">Protegida</span>' : `<button class="btn btn-sm" onclick="deleteOAuthApp(${a.id})">Eliminar</button>`}</td>
+        </tr>
+      `).join('') : '<tr><td colspan="5" class="muted">Sin apps OAuth.</td></tr>';
+    }
+  } catch (err) {
+    toast(err.message || 'Error cargando OAuth');
+  }
+}
+
+async function savePlatformSettings() {
+  try {
+    await api('/admin/api/platform-settings', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        allow_public_registration: Boolean(document.getElementById('ps_allow_reg')?.checked),
+        default_eva_billing_mode: document.getElementById('ps_eva_mode')?.value || 'postpaid',
+      }),
+    });
+    toast('Políticas OAuth guardadas');
+  } catch (err) {
+    toast(err.message);
+  }
+}
+
+function openCreateOAuthAppModal() {
+  openModal(`
+    <h3 style="margin-top:0;">Nueva Aplicación OAuth 2.0 Externa</h3>
+    <div class="field" style="margin-bottom:10px;">
+      <label>Nombre de la plataforma</label>
+      <input id="oa_name" class="input" placeholder="Ej. Mi ERP / n8n" />
+    </div>
+    <div class="field" style="margin-bottom:10px;">
+      <label>Descripción (opcional)</label>
+      <input id="oa_desc" class="input" placeholder="Integración externa" />
+    </div>
+    <div class="field" style="margin-bottom:14px;">
+      <label>Redirect URIs permitidos (separados por coma)</label>
+      <input id="oa_redirects" class="input" placeholder="https://app.cliente.com/oauth/callback" />
+    </div>
+    <div style="display:flex; justify-content:flex-end; gap:8px;">
+      <button class="btn" onclick="closeModal()">Cancelar</button>
+      <button class="btn btn-primary" onclick="submitCreateOAuthApp()">Crear App OAuth</button>
+    </div>
+  `);
+}
+
+async function submitCreateOAuthApp() {
+  try {
+    const res = await api('/admin/api/oauth-clients', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        name: document.getElementById('oa_name').value,
+        description: document.getElementById('oa_desc').value,
+        allowed_redirect_patterns: document.getElementById('oa_redirects').value,
+      }),
+    });
+    const item = res.item;
+    openModal(`
+      <h3 style="margin-top:0;">App OAuth creada</h3>
+      <p class="muted">Copia el <strong>Client Secret</strong> ahora. No volverá a mostrarse:</p>
+      <div class="field" style="margin-bottom:8px;"><label>Client ID</label><input class="input mono" readonly value="${esc(item.client_id)}" /></div>
+      <div class="field" style="margin-bottom:14px;"><label>Client Secret</label><input class="input mono" readonly value="${esc(item.client_secret)}" /></div>
+      <div style="text-align:right;"><button class="btn btn-primary" onclick="closeModal(); loadOAuthSection();">Listo</button></div>
+    `);
+  } catch (err) {
+    toast(err.message);
+  }
+}
+
+async function deleteOAuthApp(id) {
+  if (!confirm('¿Eliminar esta aplicación OAuth externa?')) return;
+  try {
+    await api(`/admin/api/oauth-clients/${id}`, { method: 'DELETE' });
+    toast('Aplicación eliminada');
+    loadOAuthSection();
+  } catch (err) {
+    toast(err.message);
+  }
+}
 
 document.querySelectorAll('#rangePills .range-pill').forEach((btn) => {
   btn.addEventListener('click', () => {

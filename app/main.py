@@ -15,6 +15,7 @@ from fastapi.staticfiles import StaticFiles
 from app import __version__
 from app.api.admin_api import router as admin_router
 from app.api.health import router as health_router
+from app.api.oauth_portal_api import router as oauth_portal_router
 from app.api.preview import router as preview_router
 from app.api.transcriptions import router as transcriptions_router
 from app.api.voices import router as voices_router
@@ -23,6 +24,7 @@ from app.pipeline.stt_router import warmup_local_stt
 from app.pipeline.tts_router import warmup_local_tts
 from app.realtime_ws.server import router as realtime_ws_router
 from app.storage.config_store import EncryptedConfigStore
+from app.storage.identity_store import IdentityOAuthStore
 from app.storage.platform_store import VoicePlatformStore
 from app.storage.request_store import RequestLogStore
 
@@ -56,6 +58,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     config_store = EncryptedConfigStore(resolved_settings)
     request_store = RequestLogStore(resolved_settings.data_dir)
     platform_store = VoicePlatformStore(resolved_settings.data_dir)
+    identity_store = IdentityOAuthStore(
+        resolved_settings.data_dir,
+        eva_client_id=resolved_settings.ariana_oauth_client_id,
+        eva_client_secret=resolved_settings.ariana_oauth_client_secret,
+        eva_allowed_redirects=resolved_settings.ariana_oauth_allowed_redirects,
+    )
 
     @asynccontextmanager
     async def lifespan(_: FastAPI):
@@ -77,6 +85,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.config_store = config_store
     app.state.request_store = request_store
     app.state.platform_store = platform_store
+    app.state.identity_store = identity_store
     app.state.started_at = datetime.now(timezone.utc)
 
     static_dir = Path(__file__).resolve().parent / "web" / "static"
@@ -98,6 +107,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(preview_router)
     app.include_router(transcriptions_router)
     app.include_router(admin_router)
+    app.include_router(oauth_portal_router)
     app.include_router(realtime_ws_router)
 
     return app

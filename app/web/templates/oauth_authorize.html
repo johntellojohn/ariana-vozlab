@@ -1,0 +1,337 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Conectar con {{ service_name }}</title>
+    <link rel="stylesheet" href="/static/styles.css">
+    <style>
+        body {
+            min-height: 100vh;
+            margin: 0;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            padding: 20px;
+            background: radial-gradient(circle at 20% 20%, rgba(124, 58, 237, 0.22), transparent 45%),
+                        radial-gradient(circle at 80% 80%, rgba(6, 182, 212, 0.16), transparent 45%),
+                        #060a16;
+            color: #eef4ff;
+            font-family: Inter, system-ui, -apple-system, sans-serif;
+        }
+        .oauth-card {
+            width: 100%;
+            max-width: 460px;
+            background: rgba(13, 20, 38, 0.94);
+            border: 1px solid rgba(148, 163, 184, 0.22);
+            border-radius: 20px;
+            padding: 26px;
+            box-shadow: 0 28px 70px rgba(2, 6, 23, 0.65);
+        }
+        .oauth-head {
+            display: flex;
+            align-items: center;
+            gap: 12px;
+            margin-bottom: 18px;
+        }
+        .oauth-mark {
+            width: 44px;
+            height: 44px;
+            border-radius: 13px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-weight: 900;
+            font-size: 18px;
+            color: #fff;
+            background: linear-gradient(135deg, #7c3aed, #06b6d4);
+            box-shadow: 0 8px 24px rgba(124, 58, 237, 0.42);
+        }
+        .oauth-title { margin: 0; font-size: 1.08rem; font-weight: 800; }
+        .oauth-sub { font-size: 0.78rem; color: #94a3b8; margin-top: 2px; }
+        .oauth-box {
+            background: rgba(15, 23, 42, 0.76);
+            border: 1px solid rgba(148, 163, 184, 0.18);
+            border-radius: 14px;
+            padding: 14px;
+            margin-bottom: 14px;
+            font-size: 0.84rem;
+        }
+        .oauth-box.warn {
+            border-color: rgba(245, 158, 11, 0.5);
+            background: rgba(245, 158, 11, 0.1);
+        }
+        .oauth-box.err {
+            border-color: rgba(248, 113, 113, 0.5);
+            background: rgba(248, 113, 113, 0.12);
+            color: #fecaca;
+        }
+        .oauth-kv {
+            display: flex;
+            justify-content: space-between;
+            gap: 8px;
+            padding: 5px 0;
+            border-bottom: 1px solid rgba(148, 163, 184, 0.1);
+            font-size: 0.8rem;
+        }
+        .oauth-kv:last-child { border-bottom: none; }
+        .oauth-kv span:first-child { color: #94a3b8; }
+        .oauth-kv strong { color: #f8fafc; text-align: right; word-break: break-all; }
+        .oauth-radio {
+            display: flex;
+            align-items: flex-start;
+            gap: 10px;
+            padding: 10px 12px;
+            border-radius: 11px;
+            border: 1px solid rgba(148, 163, 184, 0.2);
+            margin-top: 8px;
+            cursor: pointer;
+            background: rgba(15, 23, 42, 0.6);
+        }
+        .oauth-radio input { margin-top: 3px; }
+        .oauth-actions {
+            display: flex;
+            gap: 10px;
+            margin-top: 16px;
+        }
+        .btn-main {
+            flex: 1;
+            border: none;
+            border-radius: 11px;
+            padding: 11px 16px;
+            font-weight: 800;
+            font-size: 0.86rem;
+            color: #fff;
+            background: linear-gradient(135deg, #7c3aed, #2563eb);
+            cursor: pointer;
+        }
+        .btn-ghost {
+            border: 1px solid rgba(148, 163, 184, 0.28);
+            border-radius: 11px;
+            padding: 11px 14px;
+            font-weight: 700;
+            font-size: 0.84rem;
+            color: #cbd5e1;
+            background: transparent;
+            cursor: pointer;
+        }
+        .field { margin-bottom: 12px; }
+        .field label { display: block; font-size: 0.76rem; font-weight: 700; color: #cbd5e1; margin-bottom: 5px; }
+        .field input, .field select {
+            width: 100%;
+            box-sizing: border-box;
+            padding: 10px 12px;
+            border-radius: 10px;
+            border: 1px solid rgba(148, 163, 184, 0.26);
+            background: rgba(8, 14, 28, 0.85);
+            color: #f8fafc;
+            font-size: 0.86rem;
+        }
+        .tabs { display: flex; gap: 6px; margin-bottom: 14px; }
+        .tab-btn {
+            flex: 1;
+            padding: 8px;
+            border-radius: 9px;
+            border: 1px solid rgba(148, 163, 184, 0.22);
+            background: transparent;
+            color: #94a3b8;
+            font-weight: 700;
+            cursor: pointer;
+        }
+        .tab-btn.active { background: rgba(124, 58, 237, 0.25); color: #fff; border-color: rgba(167, 139, 250, 0.6); }
+    </style>
+</head>
+<body>
+<div class="oauth-card">
+    <div class="oauth-head">
+        <div class="oauth-mark">A</div>
+        <div>
+            <h1 class="oauth-title">Conectar con {{ service_name }}</h1>
+            <div class="oauth-sub">Autorización segura OAuth 2.0 · Ecosistema Ariana</div>
+        </div>
+    </div>
+
+    {% if error %}
+        <div class="oauth-box err">
+            <strong>No se pudo iniciar la autorización</strong>
+            <div style="margin-top:6px;">{{ error }}</div>
+        </div>
+        <div class="oauth-actions">
+            <button type="button" class="btn-ghost" style="width:100%;" onclick="window.close()">Cerrar ventana</button>
+        </div>
+    {% elif not portal_ctx %}
+        <div class="oauth-box">
+            <strong>{{ client.name }}</strong> solicita conectarse a <strong>{{ service_name }}</strong>
+            {% if oauth_params.origin_domain %}
+                desde <code>{{ oauth_params.origin_domain }}</code>.
+            {% endif %}
+            <div style="color:#94a3b8;font-size:0.78rem;margin-top:6px;">Inicia sesión con tu cuenta para autorizar la conexión.</div>
+        </div>
+
+        {% if allow_public_registration %}
+        <div class="tabs">
+            <button type="button" class="tab-btn active" id="tabLogin" onclick="switchAuthTab('login')">Iniciar sesión</button>
+            <button type="button" class="tab-btn" id="tabReg" onclick="switchAuthTab('register')">Crear cuenta</button>
+        </div>
+        {% endif %}
+
+        <div id="authErr" class="oauth-box err" style="display:none;"></div>
+
+        <form id="loginForm" onsubmit="submitPortalLogin(event)">
+            <div class="field">
+                <label>Correo electrónico</label>
+                <input type="email" id="loginEmail" required placeholder="tu@empresa.com">
+            </div>
+            <div class="field">
+                <label>Contraseña</label>
+                <input type="password" id="loginPass" required placeholder="••••••••">
+            </div>
+            <div class="oauth-actions">
+                <button type="submit" class="btn-main">Continuar</button>
+            </div>
+        </form>
+
+        {% if allow_public_registration %}
+        <form id="registerForm" style="display:none;" onsubmit="submitPortalRegister(event)">
+            <div class="field">
+                <label>Nombre completo</label>
+                <input type="text" id="regName" required placeholder="Juan Pérez">
+            </div>
+            <div class="field">
+                <label>Empresa / Organización</label>
+                <input type="text" id="regOrg" required placeholder="Mi Empresa S.A.">
+            </div>
+            <div class="field">
+                <label>Correo electrónico</label>
+                <input type="email" id="regEmail" required placeholder="juan@empresa.com">
+            </div>
+            <div class="field">
+                <label>Contraseña (mínimo 8 caracteres)</label>
+                <input type="password" id="regPass" required minlength="8" placeholder="••••••••">
+            </div>
+            <div class="oauth-actions">
+                <button type="submit" class="btn-main">Crear cuenta y continuar</button>
+            </div>
+        </form>
+        {% endif %}
+    {% else %}
+        <div class="oauth-box">
+            <div class="oauth-kv"><span>Aplicación</span><strong>{{ client.name }}</strong></div>
+            <div class="oauth-kv"><span>Entorno / Origen</span><strong>{{ oauth_params.origin_domain or oauth_params.origin_label }}</strong></div>
+            <div class="oauth-kv"><span>Autorizado por</span><strong>{{ portal_ctx.user.name }} ({{ portal_ctx.user.email }})</strong></div>
+            <div class="oauth-kv"><span>Organización</span><strong>{{ portal_ctx.org.name }}</strong></div>
+            <div class="oauth-kv"><span>Modalidad</span><strong>{{ (portal_ctx.org.billing_mode or default_billing_mode) | upper }}</strong></div>
+        </div>
+
+        <form method="post" action="/oauth/authorize/approve">
+            <input type="hidden" name="client_id" value="{{ oauth_params.client_id }}">
+            <input type="hidden" name="redirect_uri" value="{{ oauth_params.redirect_uri }}">
+            <input type="hidden" name="state" value="{{ oauth_params.state }}">
+            <input type="hidden" name="code_challenge" value="{{ oauth_params.code_challenge }}">
+            <input type="hidden" name="scope" value="{{ oauth_params.scope }}">
+            <input type="hidden" name="origin_domain" value="{{ oauth_params.origin_domain }}">
+            <input type="hidden" name="origin_label" value="{{ oauth_params.origin_label }}">
+
+            {% if portal_ctx.orgs|length > 1 %}
+            <div class="field">
+                <label>Organización destino</label>
+                <select name="organization_id">
+                    {% for o in portal_ctx.orgs %}
+                    <option value="{{ o.id }}" {% if o.id == portal_ctx.org.id %}selected{% endif %}>{{ o.name }} ({{ o.billing_mode | upper }})</option>
+                    {% endfor %}
+                </select>
+            </div>
+            {% else %}
+            <input type="hidden" name="organization_id" value="{{ portal_ctx.org.id }}">
+            {% endif %}
+
+            {% if existing_key %}
+            <div class="oauth-box warn">
+                <div style="font-weight:800;color:#fcd34d;margin-bottom:4px;">Este entorno ya tiene un token activo</div>
+                <div style="font-size:0.78rem;color:#fef3c7;">
+                    Llave actual: <code>{{ existing_key.key_prefix }}</code>
+                    {% if existing_key.created_by_email %}<br>Creada por: <strong>{{ existing_key.created_by_email }}</strong>{% endif %}
+                </div>
+                <label class="oauth-radio">
+                    <input type="radio" name="action_mode" value="rotate" checked>
+                    <div>
+                        <div style="font-weight:700;font-size:0.8rem;">Rotar y reconectar (Recomendado)</div>
+                        <div style="font-size:0.73rem;color:#cbd5e1;">Emite un token nuevo limpio para EVA y reemplaza el anterior conservando todo tu historial.</div>
+                    </div>
+                </label>
+                <label class="oauth-radio">
+                    <input type="radio" name="action_mode" value="create">
+                    <div>
+                        <div style="font-weight:700;font-size:0.8rem;">Crear credencial adicional</div>
+                        <div style="font-size:0.73rem;color:#cbd5e1;">Mantiene la llave anterior activa y genera una nueva para este entorno.</div>
+                    </div>
+                </label>
+            </div>
+            {% else %}
+            <input type="hidden" name="action_mode" value="create">
+            <div class="oauth-box" style="font-size:0.78rem;color:#cbd5e1;">
+                Permisos solicitados: <strong>{{ service_capabilities }}</strong>. Se generará una API Key dedicada y trazada a tu usuario.
+            </div>
+            {% endif %}
+
+            <div class="oauth-actions">
+                <button type="submit" name="decision" value="deny" class="btn-ghost">Cancelar</button>
+                <button type="submit" name="decision" value="approve" class="btn-main">
+                    {% if existing_key %}Confirmar y Reconectar{% else %}Autorizar y Conectar{% endif %}
+                </button>
+            </div>
+        </form>
+    {% endif %}
+</div>
+
+<script>
+function switchAuthTab(tab) {
+    const lf = document.getElementById('loginForm');
+    const rf = document.getElementById('registerForm');
+    const tl = document.getElementById('tabLogin');
+    const tr = document.getElementById('tabReg');
+    if (!lf || !rf) return;
+    lf.style.display = tab === 'login' ? '' : 'none';
+    rf.style.display = tab === 'register' ? '' : 'none';
+    if (tl) tl.classList.toggle('active', tab === 'login');
+    if (tr) tr.classList.toggle('active', tab === 'register');
+}
+function showAuthErr(msg) {
+    const el = document.getElementById('authErr');
+    if (!el) return;
+    el.textContent = msg;
+    el.style.display = 'block';
+}
+async function submitPortalLogin(e) {
+    e.preventDefault();
+    const res = await fetch('/portal/api/login', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({
+            email: document.getElementById('loginEmail').value,
+            password: document.getElementById('loginPass').value,
+        }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) return showAuthErr(data.detail || 'Error al iniciar sesión.');
+    window.location.reload();
+}
+async function submitPortalRegister(e) {
+    e.preventDefault();
+    const res = await fetch('/portal/api/register', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({
+            name: document.getElementById('regName').value,
+            org_name: document.getElementById('regOrg').value,
+            email: document.getElementById('regEmail').value,
+            password: document.getElementById('regPass').value,
+        }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) return showAuthErr(data.detail || 'Error al crear la cuenta.');
+    window.location.reload();
+}
+</script>
+</body>
+</html>
