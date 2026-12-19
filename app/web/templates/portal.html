@@ -6,49 +6,63 @@
     <title>Mi Portal · {{ service_name }}</title>
     <link rel="stylesheet" href="/static/styles.css">
     <style>
-        body {
-            margin: 0;
-            background: #060a16;
-            color: #eef4ff;
-            font-family: Inter, system-ui, -apple-system, sans-serif;
-            min-height: 100vh;
-        }
-        .portal-wrap { max-width: 1180px; margin: 0 auto; padding: 24px 18px 48px; }
+        body { margin: 0; background: #060a16; color: #eef4ff; font-family: Inter, system-ui, -apple-system, sans-serif; min-height: 100vh; }
+        .portal-wrap { max-width: 1220px; margin: 0 auto; padding: 24px 18px 56px; }
         .portal-header {
             display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px;
             padding: 16px 20px; border-radius: 16px; background: rgba(15, 23, 42, 0.88);
-            border: 1px solid rgba(148, 163, 184, 0.18); margin-bottom: 18px;
+            border: 1px solid rgba(148, 163, 184, 0.18); margin-bottom: 16px;
         }
-        .kpi-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px; margin-bottom: 18px; }
-        .kpi-card {
-            padding: 16px 18px; border-radius: 14px; background: rgba(15, 23, 42, 0.82);
-            border: 1px solid rgba(148, 163, 184, 0.16);
+        .filter-bar {
+            display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px;
+            padding: 14px 16px; border-radius: 15px; background: rgba(15, 23, 42, 0.78);
+            border: 1px solid rgba(148, 163, 184, 0.16); margin-bottom: 16px;
         }
-        .kpi-label { font-size: 0.74rem; color: #94a3b8; text-transform: uppercase; letter-spacing: 0.06em; font-weight: 700; }
+        .preset-group { display: flex; gap: 6px; flex-wrap: wrap; width: 100%; margin-bottom: 4px; }
+        .preset-btn {
+            border: 1px solid rgba(148, 163, 184, 0.24); background: rgba(15, 23, 42, 0.7); color: #cbd5e1;
+            border-radius: 999px; padding: 4px 11px; font-size: 0.74rem; font-weight: 700; cursor: pointer;
+        }
+        .preset-btn.active { background: rgba(124, 58, 237, 0.28); border-color: #c084fc; color: #fff; }
+        .f-field { display: flex; flex-direction: column; gap: 4px; min-width: 145px; }
+        .f-field label { font-size: 0.68rem; color: #94a3b8; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; }
+        .f-input {
+            background: #0b1224; color: #f8fafc; border: 1px solid rgba(148, 163, 184, 0.28);
+            border-radius: 9px; padding: 7px 10px; font-size: 0.82rem; font-weight: 600;
+        }
+        .kpi-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px; margin-bottom: 16px; }
+        .kpi-card { padding: 16px 18px; border-radius: 14px; background: rgba(15, 23, 42, 0.82); border: 1px solid rgba(148, 163, 184, 0.16); }
+        .kpi-label { font-size: 0.72rem; color: #94a3b8; text-transform: uppercase; letter-spacing: 0.06em; font-weight: 700; }
         .kpi-val { font-size: 1.55rem; font-weight: 800; margin-top: 6px; color: #f8fafc; }
-        .panel {
-            padding: 18px 20px; border-radius: 16px; background: rgba(15, 23, 42, 0.82);
-            border: 1px solid rgba(148, 163, 184, 0.16); margin-bottom: 18px;
-        }
-        .panel h3 { margin: 0 0 12px; font-size: 0.98rem; }
+        .kpi-sub { font-size: 0.74rem; color: #94a3b8; margin-top: 4px; }
+        .panel { padding: 18px 20px; border-radius: 16px; background: rgba(15, 23, 42, 0.82); border: 1px solid rgba(148, 163, 184, 0.16); margin-bottom: 16px; }
+        .panel-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 12px; flex-wrap: wrap; }
+        .panel h3 { margin: 0; font-size: 0.96rem; }
         table { width: 100%; border-collapse: collapse; font-size: 0.82rem; }
         th, td { text-align: left; padding: 10px 8px; border-bottom: 1px solid rgba(148, 163, 184, 0.12); }
-        th { color: #94a3b8; font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.05em; }
-        .pill {
-            display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 0.7rem; font-weight: 800;
-        }
+        th { color: #94a3b8; font-size: 0.7rem; text-transform: uppercase; letter-spacing: 0.05em; }
+        tr.clickable:hover { background: rgba(168, 85, 247, 0.08); cursor: pointer; }
+        .pill { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 0.7rem; font-weight: 800; }
         .pill-ok { background: rgba(34, 197, 94, 0.16); color: #4ade80; }
         .pill-off { background: rgba(248, 113, 113, 0.16); color: #f87171; }
-        .pill-info { background: rgba(56, 189, 248, 0.16); color: #38bdf8; }
+        .pill-info { background: rgba(168, 85, 247, 0.18); color: #d8b4fe; }
         .btn-sm {
-            border: 1px solid rgba(148, 163, 184, 0.26); background: rgba(30, 41, 59, 0.8); color: #f8fafc;
-            border-radius: 8px; padding: 5px 10px; font-size: 0.75rem; font-weight: 700; cursor: pointer;
+            border: 1px solid rgba(148, 163, 184, 0.26); background: rgba(30, 41, 59, 0.85); color: #f8fafc;
+            border-radius: 8px; padding: 7px 12px; font-size: 0.76rem; font-weight: 700; cursor: pointer; text-decoration: none; display: inline-flex; align-items: center; gap: 5px;
         }
-        .btn-sm:hover { border-color: #38bdf8; }
+        .btn-sm:hover { border-color: #c084fc; }
+        .btn-primary { background: linear-gradient(135deg, #7c3aed, #2563eb); border: none; color: #fff; }
         .btn-danger { border-color: rgba(248, 113, 113, 0.45); color: #fca5a5; }
-        select.org-sel {
-            background: #0f172a; color: #f8fafc; border: 1px solid rgba(148, 163, 184, 0.3);
-            border-radius: 9px; padding: 6px 10px; font-size: 0.82rem; font-weight: 700;
+        .bar-bg { width: 90px; height: 7px; border-radius: 999px; background: rgba(148, 163, 184, 0.16); overflow: hidden; display: inline-block; vertical-align: middle; margin-right: 6px; }
+        .bar-fill { height: 100%; background: linear-gradient(90deg, #7c3aed, #38bdf8); border-radius: 999px; }
+        .pw-modal {
+            display: none; position: fixed; inset: 0; background: rgba(2, 6, 23, 0.74);
+            align-items: center; justify-content: center; z-index: 999; padding: 16px;
+        }
+        .pw-modal.open { display: flex; }
+        .pw-box {
+            max-width: 400px; width: 100%; background: #0f172a; border: 1px solid rgba(148, 163, 184, 0.28);
+            border-radius: 16px; padding: 22px;
         }
     </style>
 </head>
@@ -56,32 +70,107 @@
 <div class="portal-wrap">
     <header class="portal-header">
         <div>
-            <div style="font-size:0.72rem;color:#a78bfa;font-weight:800;letter-spacing:0.08em;text-transform:uppercase;">Portal Cliente · {{ service_name }}</div>
+            <div style="font-size:0.72rem;color:#c084fc;font-weight:800;letter-spacing:0.08em;text-transform:uppercase;">Portal Cliente · {{ service_name }}</div>
             <h2 style="margin:2px 0 0;font-size:1.22rem;">{{ org.name }}</h2>
             <div style="font-size:0.78rem;color:#94a3b8;">{{ user.name }} ({{ user.email }}) · Modalidad: <strong style="color:#5eead4;">{{ (org.billing_mode or 'postpaid') | upper }}</strong></div>
         </div>
         <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
             {% if orgs|length > 1 %}
-            <select class="org-sel" onchange="switchOrg(this.value)">
+            <select class="f-input" onchange="switchOrg(this.value)">
                 {% for o in orgs %}
                 <option value="{{ o.id }}" {% if o.id == org.id %}selected{% endif %}>{{ o.name }}</option>
                 {% endfor %}
             </select>
             {% endif %}
+            <button class="btn-sm" onclick="openPwModal()">🔑 Clave directa</button>
             <button class="btn-sm" onclick="loadAll()">Actualizar</button>
             <button class="btn-sm btn-danger" onclick="logout()">Cerrar sesión</button>
         </div>
     </header>
 
+    {# BARRA DE FILTROS #}
+    <section class="filter-bar">
+        <div class="preset-group" id="presetGroup">
+            <button type="button" class="preset-btn" data-preset="today" onclick="applyPreset('today')">Hoy</button>
+            <button type="button" class="preset-btn" data-preset="7d" onclick="applyPreset('7d')">Últimos 7 días</button>
+            <button type="button" class="preset-btn active" data-preset="30d" onclick="applyPreset('30d')">Últimos 30 días</button>
+            <button type="button" class="preset-btn" data-preset="this_month" onclick="applyPreset('this_month')">Este mes</button>
+            <button type="button" class="preset-btn" data-preset="prev_month" onclick="applyPreset('prev_month')">Mes anterior</button>
+        </div>
+        <div class="f-field">
+            <label>Desde</label>
+            <input type="date" id="fFrom" class="f-input" onchange="markCustomPreset(); loadAll();">
+        </div>
+        <div class="f-field">
+            <label>Hasta</label>
+            <input type="date" id="fTo" class="f-input" onchange="markCustomPreset(); loadAll();">
+        </div>
+        <div class="f-field" style="min-width:200px;">
+            <label>Perfil / Modelo</label>
+            <select id="fModel" class="f-input" onchange="loadAll()">
+                <option value="all">Todos los perfiles</option>
+            </select>
+        </div>
+        <div class="f-field" style="min-width:190px;">
+            <label>Conexión / API Key</label>
+            <select id="fKey" class="f-input" onchange="loadAll()">
+                <option value="">Todas mis conexiones</option>
+            </select>
+        </div>
+        <div style="display:flex;gap:8px;margin-left:auto;flex-wrap:wrap;">
+            <button type="button" class="btn-sm btn-primary" onclick="loadAll()">Filtrar</button>
+            <button type="button" class="btn-sm" onclick="resetFilters()">Limpiar</button>
+            <button type="button" class="btn-sm" onclick="exportCsv()">⬇ CSV</button>
+        </div>
+    </section>
+
     <section class="kpi-grid">
-        <div class="kpi-card"><div class="kpi-label">Conexiones activas</div><div class="kpi-val" id="kKeys">-</div></div>
-        <div class="kpi-card"><div class="kpi-label">Peticiones (30d)</div><div class="kpi-val" id="kReqs">-</div></div>
-        <div class="kpi-card"><div class="kpi-label">Minutos de voz (30d)</div><div class="kpi-val" id="kMins">-</div></div>
-        <div class="kpi-card"><div class="kpi-label">Consumo acumulado (30d)</div><div class="kpi-val" id="kCost">$0.00</div></div>
+        <div class="kpi-card">
+            <div class="kpi-label">Conexiones activas</div>
+            <div class="kpi-val" id="kKeys">-</div>
+            <div class="kpi-sub" id="kPeriodLabel">Rango actual</div>
+        </div>
+        <div class="kpi-card">
+            <div class="kpi-label">Peticiones en periodo</div>
+            <div class="kpi-val" id="kReqs">-</div>
+            <div class="kpi-sub" id="kModelBadge">Todos los perfiles</div>
+        </div>
+        <div class="kpi-card">
+            <div class="kpi-label">Minutos de voz / Chars</div>
+            <div class="kpi-val" id="kMins">-</div>
+            <div class="kpi-sub" id="kCharsSub">0 chars TTS</div>
+        </div>
+        <div class="kpi-card">
+            <div class="kpi-label">Consumo acumulado (USD)</div>
+            <div class="kpi-val" style="color:#c084fc;" id="kCost">$0.0000</div>
+            <div class="kpi-sub">Tarifa real aplicada</div>
+        </div>
     </section>
 
     <section class="panel">
-        <h3>Mis Conexiones &amp; API Keys</h3>
+        <div class="panel-head">
+            <h3>Consumo por Perfil / Modelo (en el periodo filtrado)</h3>
+            <span style="font-size:0.74rem;color:#94a3b8;">Haz clic en un perfil para filtrar solo ese perfil</span>
+        </div>
+        <div style="overflow-x:auto;">
+            <table>
+                <thead>
+                    <tr>
+                        <th>Perfil / Modelo</th>
+                        <th>Peticiones</th>
+                        <th>Minutos de voz</th>
+                        <th>Chars TTS</th>
+                        <th>Costo USD</th>
+                        <th>Participación</th>
+                    </tr>
+                </thead>
+                <tbody id="byProfileBody"><tr><td colspan="6" style="color:#94a3b8;">Cargando...</td></tr></tbody>
+            </table>
+        </div>
+    </section>
+
+    <section class="panel">
+        <div class="panel-head"><h3>Mis Conexiones &amp; API Keys</h3></div>
         <div style="overflow-x:auto;">
             <table>
                 <thead>
@@ -89,7 +178,7 @@
                         <th>Conexión / Origen</th>
                         <th>Prefijo</th>
                         <th>Autorizado por</th>
-                        <th>Consumo</th>
+                        <th>Consumo histórico</th>
                         <th>Estado</th>
                         <th>Acciones</th>
                     </tr>
@@ -100,12 +189,16 @@
     </section>
 
     <section class="panel">
-        <h3>Actividad Reciente de tu Organización</h3>
+        <div class="panel-head">
+            <h3>Detalle de Actividad</h3>
+            <span id="logsCount" style="font-size:0.76rem;color:#94a3b8;">0 registros</span>
+        </div>
         <div style="overflow-x:auto;">
             <table>
                 <thead>
                     <tr>
-                        <th>Fecha</th>
+                        <th>Fecha (UTC)</th>
+                        <th>Conexión</th>
                         <th>Tipo</th>
                         <th>Perfil / Modelo</th>
                         <th>Duración / Chars</th>
@@ -113,28 +206,111 @@
                         <th>Estado</th>
                     </tr>
                 </thead>
-                <tbody id="logsBody"><tr><td colspan="6" style="color:#94a3b8;">Cargando...</td></tr></tbody>
+                <tbody id="logsBody"><tr><td colspan="7" style="color:#94a3b8;">Cargando...</td></tr></tbody>
             </table>
         </div>
     </section>
 </div>
 
+<div class="pw-modal" id="pwModal">
+    <div class="pw-box">
+        <h3 style="margin:0 0 6px;">Contraseña de acceso directo</h3>
+        <p style="margin:0 0 12px;font-size:0.8rem;color:#94a3b8;">Define una contraseña opcional para entrar también directamente desde <code>/portal/login</code> con <strong>{{ user.email }}</strong> sin pasar por EVA.</p>
+        <div id="pwMsg" style="display:none;font-size:0.8rem;margin-bottom:10px;padding:8px 10px;border-radius:8px;"></div>
+        <input type="password" id="pwInput" class="f-input" style="width:100%;box-sizing:border-box;margin-bottom:12px;" minlength="8" placeholder="Nueva contraseña (mín. 8 caracteres)">
+        <div style="display:flex;justify-content:flex-end;gap:8px;">
+            <button class="btn-sm" onclick="closePwModal()">Cerrar</button>
+            <button class="btn-sm btn-primary" onclick="saveDirectPassword()">Guardar clave</button>
+        </div>
+    </div>
+</div>
+
 <script>
+function fmtYmd(d) {
+    return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
+}
+function applyPreset(preset) {
+    const now = new Date();
+    let from = new Date(now), to = new Date(now);
+    if (preset === '7d') from.setDate(now.getDate() - 6);
+    else if (preset === '30d') from.setDate(now.getDate() - 29);
+    else if (preset === 'this_month') from = new Date(now.getFullYear(), now.getMonth(), 1);
+    else if (preset === 'prev_month') {
+        from = new Date(now.getFullYear(), now.getMonth() - 1, 1);
+        to = new Date(now.getFullYear(), now.getMonth(), 0);
+    }
+    document.getElementById('fFrom').value = fmtYmd(from);
+    document.getElementById('fTo').value = fmtYmd(to);
+    document.querySelectorAll('#presetGroup .preset-btn').forEach(b => b.classList.toggle('active', b.dataset.preset === preset));
+    loadAll();
+}
+function markCustomPreset() { document.querySelectorAll('#presetGroup .preset-btn').forEach(b => b.classList.remove('active')); }
+function resetFilters() { document.getElementById('fModel').value = 'all'; document.getElementById('fKey').value = ''; applyPreset('30d'); }
+function buildFilterQuery() {
+    const p = new URLSearchParams();
+    const df = document.getElementById('fFrom').value;
+    const dt = document.getElementById('fTo').value;
+    const m = document.getElementById('fModel').value;
+    const k = document.getElementById('fKey').value;
+    if (df) p.set('date_from', df);
+    if (dt) p.set('date_to', dt);
+    if (m && m !== 'all') p.set('model', m);
+    if (k) p.set('key_id', k);
+    return p.toString();
+}
+function exportCsv() { window.location.href = `/portal/api/export.csv?${buildFilterQuery()}`; }
+function selectProfileFromTable(profileId) {
+    const sel = document.getElementById('fModel');
+    sel.value = sel.value === profileId ? 'all' : profileId;
+    loadAll();
+}
 async function loadAll() {
+    const q = buildFilterQuery();
     const [dRes, kRes, lRes] = await Promise.all([
-        fetch('/portal/api/dashboard?days=30'),
+        fetch(`/portal/api/dashboard?${q}`),
         fetch('/portal/api/keys'),
-        fetch('/portal/api/logs?limit=60'),
+        fetch(`/portal/api/logs?limit=150&${q}`),
     ]);
     if (dRes.status === 401) { window.location.href = '/portal/login'; return; }
-    const d = (await dRes.json()).dashboard || {};
+    const dJson = await dRes.json();
+    const d = dJson.dashboard || {};
+    const byProfile = dJson.by_profile || d.by_profile || [];
+    const availModels = dJson.available_models || d.available_models || [];
+    const period = dJson.period || d.period || {};
     const keys = (await kRes.json()).items || [];
     const logs = (await lRes.json()).items || [];
 
+    const mSel = document.getElementById('fModel');
+    const curM = mSel.value || 'all';
+    mSel.innerHTML = '<option value="all">Todos los perfiles</option>' +
+        availModels.map(m => `<option value="${esc(m)}">${esc(m)}</option>`).join('');
+    mSel.value = availModels.includes(curM) ? curM : 'all';
+
+    const kSel = document.getElementById('fKey');
+    const curK = kSel.value || '';
+    kSel.innerHTML = '<option value="">Todas mis conexiones</option>' +
+        keys.map(k => `<option value="${k.id}">${esc(k.name)} (${esc(k.key_prefix)})</option>`).join('');
+    kSel.value = curK;
+
     document.getElementById('kKeys').textContent = `${d.keys_active || 0} / ${d.keys_total || 0}`;
-    document.getElementById('kReqs').textContent = String(d.requests || 0);
+    document.getElementById('kPeriodLabel').textContent = `${period.date_from || ''} → ${period.date_to || ''}`;
+    document.getElementById('kReqs').textContent = Number(d.requests || 0).toLocaleString();
+    document.getElementById('kModelBadge').textContent = mSel.value === 'all' ? 'Todos los perfiles' : `Perfil: ${mSel.value}`;
     document.getElementById('kMins').textContent = `${Number(d.total_minutes || 0).toFixed(2)} min`;
+    document.getElementById('kCharsSub').textContent = `${Number(d.total_tts_chars || 0).toLocaleString()} chars TTS`;
     document.getElementById('kCost').textContent = `$${Number(d.total_cost_usd || 0).toFixed(4)}`;
+
+    const pb = document.getElementById('byProfileBody');
+    pb.innerHTML = byProfile.length ? byProfile.map(m => `
+        <tr class="clickable" onclick="selectProfileFromTable('${esc(m.profile_id)}')" title="Clic para filtrar por este perfil">
+            <td><span class="pill pill-info">${esc(m.profile_id)}</span></td>
+            <td>${Number(m.requests || 0).toLocaleString()}</td>
+            <td><strong>${Number(m.minutes || 0).toFixed(2)} min</strong></td>
+            <td>${Number(m.tts_chars || 0).toLocaleString()}</td>
+            <td><strong style="color:#c084fc;">$${Number(m.cost_usd || 0).toFixed(5)}</strong></td>
+            <td><span class="bar-bg"><span class="bar-fill" style="width:${Math.min(100, Number(m.share_pct || 0))}%"></span></span>${Number(m.share_pct || 0).toFixed(1)}%</td>
+        </tr>
+    `).join('') : '<tr><td colspan="6" style="color:#94a3b8;">Sin consumo en el rango/perfil seleccionado.</td></tr>';
 
     const kb = document.getElementById('keysBody');
     kb.innerHTML = keys.length ? keys.map(k => `
@@ -144,38 +320,45 @@ async function loadAll() {
             <td>${esc(k.created_by_email || '-')}</td>
             <td>${Number(k.total_minutes || 0).toFixed(2)} min · $${Number(k.total_cost_usd || 0).toFixed(4)}</td>
             <td><span class="pill ${k.is_active ? 'pill-ok' : 'pill-off'}">${k.is_active ? 'Activa' : 'Pausada / Revocada'}</span></td>
-            <td style="display:flex;gap:6px;">
-                <button class="btn-sm" onclick="toggleKey(${k.id})">${k.is_active ? 'Pausar' : 'Activar'}</button>
-            </td>
+            <td><button class="btn-sm" onclick="toggleKey(${k.id})">${k.is_active ? 'Pausar' : 'Activar'}</button></td>
         </tr>
-    `).join('') : '<tr><td colspan="6" style="color:#94a3b8;">Aún no tienes conexiones creadas en esta organización.</td></tr>';
+    `).join('') : '<tr><td colspan="6" style="color:#94a3b8;">Aún no tienes conexiones creadas.</td></tr>';
 
+    document.getElementById('logsCount').textContent = `${logs.length} registros`;
     const lb = document.getElementById('logsBody');
     lb.innerHTML = logs.length ? logs.map(l => `
         <tr>
             <td>${esc((l.created_at || '').replace('T', ' ').slice(0, 19))}</td>
+            <td>${esc(l.key_name || '-')}</td>
             <td><span class="pill pill-info">${esc(l.request_type || '')}</span></td>
             <td>${esc(l.profile_id || l.model || '-')}</td>
             <td>${Number(l.audio_seconds || 0).toFixed(1)}s · ${l.tts_chars || 0} ch</td>
             <td>$${Number(l.cost_usd || 0).toFixed(5)}</td>
             <td><span class="pill ${l.status === 'ok' ? 'pill-ok' : 'pill-off'}">${esc(l.status || '')}</span></td>
         </tr>
-    `).join('') : '<tr><td colspan="6" style="color:#94a3b8;">Sin actividad registrada en los últimos días.</td></tr>';
+    `).join('') : '<tr><td colspan="7" style="color:#94a3b8;">Sin actividad registrada para estos filtros.</td></tr>';
 }
 function esc(s) { return String(s ?? '').replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m])); }
-async function toggleKey(id) {
-    await fetch(`/portal/api/keys/${id}/toggle`, { method: 'POST' });
-    loadAll();
+async function toggleKey(id) { await fetch(`/portal/api/keys/${id}/toggle`, { method: 'POST' }); loadAll(); }
+async function switchOrg(id) { await fetch('/portal/api/switch-org', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ organization_id: Number(id) }) }); window.location.reload(); }
+async function logout() { await fetch('/portal/api/logout', { method: 'POST' }); window.location.href = '/portal/login'; }
+function openPwModal() { document.getElementById('pwMsg').style.display='none'; document.getElementById('pwInput').value=''; document.getElementById('pwModal').classList.add('open'); }
+function closePwModal() { document.getElementById('pwModal').classList.remove('open'); }
+async function saveDirectPassword() {
+    const pw = document.getElementById('pwInput').value;
+    const msg = document.getElementById('pwMsg');
+    const r = await fetch('/portal/api/password', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ new_password: pw }) });
+    const d = await r.json().catch(() => ({}));
+    msg.style.display = 'block';
+    if (!r.ok) {
+        msg.style.background = 'rgba(248,113,113,0.16)'; msg.style.color = '#fecaca';
+        msg.textContent = d.detail || 'No se pudo guardar la contraseña.';
+        return;
+    }
+    msg.style.background = 'rgba(34,197,94,0.16)'; msg.style.color = '#86efac';
+    msg.textContent = d.message || 'Contraseña guardada. Ya puedes entrar también desde /portal/login.';
 }
-async function switchOrg(id) {
-    await fetch('/portal/api/switch-org', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ organization_id: Number(id) }) });
-    window.location.reload();
-}
-async function logout() {
-    await fetch('/portal/api/logout', { method: 'POST' });
-    window.location.href = '/portal/login';
-}
-loadAll();
+applyPreset('30d');
 </script>
 </body>
 </html>

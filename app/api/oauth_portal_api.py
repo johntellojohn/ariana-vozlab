@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import csv
+import io
 from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
 
 from fastapi import APIRouter, Depends, Form, HTTPException, Query, Request, Response, status
-from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, StreamingResponse
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel, Field
 
@@ -56,6 +58,10 @@ class PortalRegisterBody(BaseModel):
 
 class SwitchOrgBody(BaseModel):
     organization_id: int
+
+
+class PortalPasswordBody(BaseModel):
+    new_password: str = Field(..., min_length=8, max_length=128)
 
 
 class OAuthTokenBody(BaseModel):
@@ -413,6 +419,12 @@ def portal_api_login(request: Request, body: PortalLoginBody):
     config_store: EncryptedConfigStore = request.app.state.config_store
     identity_store: IdentityOAuthStore = request.app.state.identity_store
 
+    if identity_store.is_sso_only_user(body.email):
+        raise HTTPException(
+            status_code=401,
+            detail="Esta cuenta se conectó desde EVA (SSO) y aún no tiene contraseña directa. Entra desde EVA → Integraciones y define una contraseña opcional dentro del Portal.",
+        )
+
     user = identity_store.authenticate_portal_user(body.email, body.password)
     if not user:
         raise HTTPException(status_code=401, detail="Correo o contraseña incorrectos.")
@@ -429,6 +441,14 @@ def portal_api_login(request: Request, body: PortalLoginBody):
         secure=_is_secure_request(request),
     )
     return resp
+
+
+@router.post("/portal/api/password")
+def portal_set_password(request: Request, body: PortalPasswordBody, ctx: dict = Depends(require_portal_api)):
+    identity_store: IdentityOAuthStore = request.app.state.identity_store
+    if not identity_store.set_portal_user_password(int(ctx["user"]["id"]), body.new_password):
+        raise HTTPException(status_code=404, detail="Usuario no encontrado.")
+    return {"ok": True, "message": "Contraseña de acceso directo actualizada correctamente."}
 
 
 @router.post("/portal/api/register")
@@ -497,12 +517,31 @@ def portal_api_me(ctx: dict = Depends(require_portal_api)):
 
 
 @router.get("/portal/api/dashboard")
-def portal_api_dashboard(request: Request, days: int = 30, ctx: dict = Depends(require_portal_api)):
+def portal_api_dashboard(
+    request: Request,
+    days: int = 30,
+    date_from: str | None = Query(default=None),
+    date_to: str | None = Query(default=None),
+    model: str | None = Query(default=None),
+    key_id: int | None = Query(default=None),
+    ctx: dict = Depends(require_portal_api),
+):
     identity_store: IdentityOAuthStore = request.app.state.identity_store
+    dash = identity_store.get_org_dashboard(
+        int(ctx["org"]["id"]),
+        days=days,
+        date_from=date_from,
+        date_to=date_to,
+        model=model,
+        key_id=key_id,
+    )
     return {
         "ok": True,
         "org": ctx["org"],
-        "dashboard": identity_store.get_org_dashboard(int(ctx["org"]["id"]), days=days),
+        "period": dash.get("period", {}),
+        "available_models": dash.get("available_models", []),
+        "by_profile": dash.get("by_profile", []),
+        "dashboard": dash,
     }
 
 
@@ -534,9 +573,76 @@ def portal_api_revoke_key(request: Request, key_id: int, ctx: dict = Depends(req
 
 
 @router.get("/portal/api/logs")
-def portal_api_logs(request: Request, limit: int = 80, ctx: dict = Depends(require_portal_api)):
+def portal_api_logs(
+    request: Request,
+    limit: int = 100,
+    days: int = 30,
+    date_from: str | None = Query(default=None),
+    date_to: str | None = Query(default=None),
+    model: str | None = Query(default=None),
+    key_id: int | None = Query(default=None),
+    ctx: dict = Depends(require_portal_api),
+):
     identity_store: IdentityOAuthStore = request.app.state.identity_store
-    return {"ok": True, "items": identity_store.list_org_logs(int(ctx["org"]["id"]), limit=limit)}
+    return {
+        "ok": True,
+        "items": identity_store.list_org_logs(
+            int(ctx["org"]["id"]),
+            limit=limit,
+            days=days,
+            date_from=date_from,
+            date_to=date_to,
+            model=model,
+            key_id=key_id,
+        ),
+    }
+
+
+@router.get("/portal/api/export.csv")
+def portal_export_csv(
+    request: Request,
+    days: int = 30,
+    date_from: str | None = Query(default=None),
+    date_to: str | None = Query(default=None),
+    model: str | None = Query(default=None),
+    key_id: int | None = Query(default=None),
+    ctx: dict = Depends(require_portal_api),
+):
+    identity_store: IdentityOAuthStore = request.app.state.identity_store
+    _s, _e, from_ymd, to_ymd = identity_store._parse_date_range(date_from, date_to, days=days)
+    items = identity_store.list_org_logs(
+        int(ctx["org"]["id"]),
+        limit=5000,
+        days=days,
+        date_from=date_from,
+        date_to=date_to,
+        model=model,
+        key_id=key_id,
+    )
+    buf = io.StringIO()
+    writer = csv.writer(buf)
+    writer.writerow(["fecha_utc", "conexion", "origen", "tipo", "perfil", "voz", "segundos", "tts_chars", "costo_usd", "latencia_ms", "estado"])
+    for r in items:
+        writer.writerow([
+            r.get("created_at") or "",
+            r.get("key_name") or "",
+            r.get("origin_domain") or "",
+            r.get("request_type") or "",
+            r.get("profile_id") or r.get("model") or "",
+            r.get("voice") or "",
+            f"{float(r.get('audio_seconds') or 0):.2f}",
+            int(r.get("tts_chars") or 0),
+            f"{float(r.get('cost_usd') or 0):.6f}",
+            int(r.get("total_ms") or 0),
+            r.get("status") or "",
+        ])
+    buf.seek(0)
+    filename = f"ariana_vozlab_consumo_{from_ymd}_{to_ymd}.csv"
+    return StreamingResponse(
+        iter([buf.getvalue()]),
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
 
 
 # ───────────────────────────────────────────────────────────────────────────

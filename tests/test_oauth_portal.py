@@ -219,3 +219,70 @@ def test_vozlab_public_registration_switch_and_redirect_whitelist(tmp_path):
         json={"email": "ext@acme.com", "name": "Acme", "org_name": "Acme Corp", "password": "password123"},
     )
     assert r_ok.status_code == 201
+
+
+def test_vozlab_portal_filters_csv_and_direct_password(tmp_path):
+    client, settings = _build_client(tmp_path)
+    redirect_uri = "https://demo.sigcrm.pro/integraciones-cuentas/callback/ariana-vozlab"
+    verifier, challenge = _make_pkce()
+    sso = sign_ariana_sso_token(
+        {"email": "ana@demo.com", "name": "Ana", "tenant_domain": "demo.sigcrm.pro", "org_name": "Demo Co"},
+        settings.ariana_sso_secret,
+    )
+    assert client.get(
+        "/oauth/authorize",
+        params={"client_id": "eva_crm", "redirect_uri": redirect_uri, "state": "s1", "code_challenge": challenge, "origin_domain": "demo.sigcrm.pro", "sso_hint": sso},
+    ).status_code == 200
+
+    r_no_pw = client.post("/portal/api/login", json={"email": "ana@demo.com", "password": "any"})
+    assert r_no_pw.status_code == 401
+    assert "SSO" in r_no_pw.json()["detail"]
+
+    r_html = client.get("/portal")
+    assert r_html.status_code == 200
+    assert "Consumo por Perfil" in r_html.text
+
+    assert client.post("/portal/api/password", json={"new_password": "MiClaveSegura123"}).status_code == 200
+    c2 = TestClient(client.app)
+    assert c2.post("/portal/api/login", json={"email": "ana@demo.com", "password": "MiClaveSegura123"}).status_code == 200
+
+    r_app = client.post(
+        "/oauth/authorize/approve",
+        data={"client_id": "eva_crm", "redirect_uri": redirect_uri, "state": "s1", "code_challenge": challenge, "origin_domain": "demo.sigcrm.pro", "decision": "approve", "action_mode": "create"},
+        follow_redirects=False,
+    )
+    code = parse_qs(urlparse(r_app.headers["location"]).query)["code"][0]
+    key_id = client.post(
+        "/oauth/token",
+        json={"client_id": "eva_crm", "client_secret": "eva_secret_test", "code": code, "redirect_uri": redirect_uri, "code_verifier": verifier},
+    ).json()["key_id"]
+
+    # Insert 2 usage logs on different profiles & dates
+    import sqlite3
+    with sqlite3.connect(tmp_path / "vozlab.db") as conn:
+        conn.execute(
+            """INSERT INTO voice_usage_logs
+               (created_at, request_id, api_key_id, api_key_name, event_type, profile_id, duration_seconds, tts_chars, cost_usd, total_ms, status)
+               VALUES (?, 'r1', ?, 'Demo', 'realtime_call', 'vozlab-kokoro-gratis', 120.0, 400, 0.0300, 500, 'ok')""",
+            ("2026-12-10T12:00:00+00:00", key_id),
+        )
+        conn.execute(
+            """INSERT INTO voice_usage_logs
+               (created_at, request_id, api_key_id, api_key_name, event_type, profile_id, duration_seconds, tts_chars, cost_usd, total_ms, status)
+               VALUES (?, 'r2', ?, 'Demo', 'stt_transcription', 'vozlab-azure-latam', 60.0, 0, 0.0040, 300, 'ok')""",
+            ("2026-12-19T12:00:00+00:00", key_id),
+        )
+        conn.commit()
+
+    d_all = client.get("/portal/api/dashboard", params={"date_from": "2026-12-01", "date_to": "2026-12-31"}).json()
+    assert d_all["dashboard"]["requests"] == 2
+    assert len(d_all["by_profile"]) == 2
+
+    d_one = client.get("/portal/api/dashboard", params={"date_from": "2026-12-01", "date_to": "2026-12-31", "model": "vozlab-kokoro-gratis"}).json()
+    assert d_one["dashboard"]["requests"] == 1
+    assert d_one["dashboard"]["total_minutes"] == 2.0
+
+    r_csv = client.get("/portal/api/export.csv", params={"date_from": "2026-12-01", "date_to": "2026-12-31", "model": "vozlab-azure-latam"})
+    assert r_csv.status_code == 200
+    assert "vozlab-azure-latam" in r_csv.text
+    assert "vozlab-kokoro-gratis" not in r_csv.text

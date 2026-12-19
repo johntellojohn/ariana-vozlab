@@ -499,6 +499,29 @@ class IdentityOAuthStore:
         out.pop("password_hash", None)
         return out
 
+    def is_sso_only_user(self, email: str) -> bool:
+        clean_email = (email or "").strip().lower()
+        with self._lock, self._connect() as conn:
+            row = conn.execute(
+                "SELECT password_hash FROM portal_users WHERE email = ? AND is_active = 1",
+                (clean_email,),
+            ).fetchone()
+            return bool(row and not row["password_hash"])
+
+    def set_portal_user_password(self, user_id: int, new_password: str) -> bool:
+        pw_hash = hash_password_pbkdf2(new_password)
+        with self._lock, self._connect() as conn:
+            cur = conn.execute(
+                """
+                UPDATE portal_users
+                SET password_hash = ?,
+                    auth_provider = CASE WHEN auth_provider = 'ariana_sso' THEN 'both' ELSE auth_provider END
+                WHERE id = ? AND is_active = 1
+                """,
+                (pw_hash, int(user_id)),
+            )
+            return cur.rowcount > 0
+
     def get_portal_user(self, user_id: int) -> dict[str, Any] | None:
         with self._lock, self._connect() as conn:
             row = conn.execute(
@@ -831,32 +854,97 @@ class IdentityOAuthStore:
             )
             return cur.rowcount > 0
 
-    def get_org_dashboard(self, organization_id: int, days: int = 30) -> dict[str, Any]:
-        since = (_utcnow() - timedelta(days=max(1, days))).isoformat()
+    def _parse_date_range(
+        self,
+        date_from: str | None,
+        date_to: str | None,
+        days: int = 30,
+    ) -> tuple[str, str, str, str]:
+        now = _utcnow()
+        start_dt: datetime | None = None
+        end_dt: datetime | None = None
+        if date_from:
+            try:
+                start_dt = datetime.strptime(date_from.strip()[:10], "%Y-%m-%d").replace(tzinfo=timezone.utc)
+            except ValueError:
+                start_dt = None
+        if date_to:
+            try:
+                end_dt = (
+                    datetime.strptime(date_to.strip()[:10], "%Y-%m-%d").replace(tzinfo=timezone.utc)
+                    + timedelta(days=1)
+                    - timedelta(microseconds=1)
+                )
+            except ValueError:
+                end_dt = None
+        if start_dt is None:
+            start_dt = (now - timedelta(days=max(1, days) - 1)).replace(hour=0, minute=0, second=0, microsecond=0)
+        if end_dt is None:
+            end_dt = now
+        if end_dt < start_dt:
+            start_dt, end_dt = (
+                end_dt.replace(hour=0, minute=0, second=0, microsecond=0),
+                start_dt.replace(hour=23, minute=59, second=59, microsecond=999999),
+            )
+        return start_dt.isoformat(), end_dt.isoformat(), start_dt.strftime("%Y-%m-%d"), end_dt.strftime("%Y-%m-%d")
+
+    def get_org_dashboard(
+        self,
+        organization_id: int,
+        *,
+        days: int = 30,
+        date_from: str | None = None,
+        date_to: str | None = None,
+        model: str | None = None,
+        key_id: int | None = None,
+    ) -> dict[str, Any]:
+        start_iso, end_iso, from_ymd, to_ymd = self._parse_date_range(date_from, date_to, days=days)
+        clean_model = (model or "").strip()
+
         with self._lock, self._connect() as conn:
-            key_ids = [
-                int(r["id"])
-                for r in conn.execute(
-                    "SELECT id FROM voice_api_keys WHERE organization_id = ?",
-                    (int(organization_id),),
+            all_keys = conn.execute(
+                "SELECT id, status FROM voice_api_keys WHERE organization_id = ?",
+                (int(organization_id),),
+            ).fetchall()
+            all_key_ids = [int(r["id"]) for r in all_keys]
+            active_keys = sum(1 for r in all_keys if str(r["status"]) == "active")
+            target_key_ids = [int(key_id)] if (key_id and int(key_id) in all_key_ids) else ([] if key_id else all_key_ids)
+
+            available_models: list[str] = []
+            if all_key_ids:
+                ph_all = ",".join("?" for _ in all_key_ids)
+                m_rows = conn.execute(
+                    f"""
+                    SELECT DISTINCT COALESCE(NULLIF(profile_id, ''), NULLIF(llm_model, ''), 'vozlab') AS m
+                    FROM voice_usage_logs
+                    WHERE api_key_id IN ({ph_all})
+                    ORDER BY m ASC
+                    """,
+                    all_key_ids,
                 ).fetchall()
-            ]
-            if not key_ids:
+                available_models = [str(r["m"]) for r in m_rows if r["m"]]
+
+            if not target_key_ids:
                 return {
+                    "period": {"date_from": from_ymd, "date_to": to_ymd, "model": clean_model or "all", "key_id": key_id},
+                    "available_models": available_models,
                     "days": days,
-                    "keys_total": 0,
-                    "keys_active": 0,
+                    "keys_total": len(all_key_ids),
+                    "keys_active": active_keys,
                     "requests": 0,
                     "total_minutes": 0.0,
                     "total_tts_chars": 0,
                     "total_cost_usd": 0.0,
                     "by_profile": [],
                 }
-            placeholders = ",".join("?" for _ in key_ids)
-            active_keys = conn.execute(
-                f"SELECT COUNT(*) AS c FROM voice_api_keys WHERE id IN ({placeholders}) AND status = 'active'",
-                key_ids,
-            ).fetchone()["c"]
+
+            placeholders = ",".join("?" for _ in target_key_ids)
+            params: list[Any] = [*target_key_ids, start_iso, end_iso]
+            model_clause = ""
+            if clean_model and clean_model.lower() != "all":
+                model_clause = " AND COALESCE(NULLIF(profile_id, ''), NULLIF(llm_model, ''), 'vozlab') = ?"
+                params.append(clean_model)
+
             summary = conn.execute(
                 f"""
                 SELECT
@@ -865,51 +953,84 @@ class IdentityOAuthStore:
                     COALESCE(SUM(tts_chars), 0) AS total_tts_chars,
                     COALESCE(SUM(cost_usd), 0) AS total_cost_usd
                 FROM voice_usage_logs
-                WHERE api_key_id IN ({placeholders}) AND created_at >= ?
+                WHERE api_key_id IN ({placeholders}) AND created_at >= ? AND created_at <= ? {model_clause}
                 """,
-                [*key_ids, since],
+                params,
             ).fetchone()
-            by_profile = conn.execute(
+            total_cost = float(summary["total_cost_usd"] or 0.0)
+
+            by_profile_rows = conn.execute(
                 f"""
                 SELECT
-                    COALESCE(NULLIF(profile_id, ''), llm_model, 'vozlab') AS profile_id,
+                    COALESCE(NULLIF(profile_id, ''), NULLIF(llm_model, ''), 'vozlab') AS profile_id,
                     COUNT(*) AS requests,
                     ROUND(COALESCE(SUM(duration_seconds), 0) / 60.0, 3) AS minutes,
                     COALESCE(SUM(tts_chars), 0) AS tts_chars,
                     ROUND(COALESCE(SUM(cost_usd), 0), 6) AS cost_usd
                 FROM voice_usage_logs
-                WHERE api_key_id IN ({placeholders}) AND created_at >= ?
+                WHERE api_key_id IN ({placeholders}) AND created_at >= ? AND created_at <= ? {model_clause}
                 GROUP BY 1
-                ORDER BY cost_usd DESC
+                ORDER BY cost_usd DESC, requests DESC
                 """,
-                [*key_ids, since],
+                params,
             ).fetchall()
 
+            by_profile = []
+            for r in by_profile_rows:
+                d = dict(r)
+                m_cost = float(d.get("cost_usd") or 0.0)
+                d["share_pct"] = round((m_cost / total_cost) * 100.0, 1) if total_cost > 0 else 0.0
+                by_profile.append(d)
+
         return {
+            "period": {"date_from": from_ymd, "date_to": to_ymd, "model": clean_model or "all", "key_id": key_id},
+            "available_models": available_models,
             "days": days,
-            "keys_total": len(key_ids),
+            "keys_total": len(all_key_ids),
             "keys_active": int(active_keys),
             "requests": int(summary["requests"] or 0),
             "total_minutes": round(float(summary["total_minutes"] or 0.0), 3),
             "total_tts_chars": int(summary["total_tts_chars"] or 0),
-            "total_cost_usd": round(float(summary["total_cost_usd"] or 0.0), 6),
-            "by_profile": [dict(r) for r in by_profile],
+            "total_cost_usd": round(total_cost, 6),
+            "by_profile": by_profile,
         }
 
-    def list_org_logs(self, organization_id: int, limit: int = 80) -> list[dict[str, Any]]:
+    def list_org_logs(
+        self,
+        organization_id: int,
+        *,
+        limit: int = 100,
+        days: int = 30,
+        date_from: str | None = None,
+        date_to: str | None = None,
+        model: str | None = None,
+        key_id: int | None = None,
+    ) -> list[dict[str, Any]]:
+        start_iso, end_iso, _f, _t = self._parse_date_range(date_from, date_to, days=days)
+        clean_model = (model or "").strip()
+        params: list[Any] = [int(organization_id), start_iso, end_iso]
+        extra = ""
+        if key_id and int(key_id) > 0:
+            extra += " AND k.id = ?"
+            params.append(int(key_id))
+        if clean_model and clean_model.lower() != "all":
+            extra += " AND COALESCE(NULLIF(l.profile_id, ''), NULLIF(l.llm_model, ''), 'vozlab') = ?"
+            params.append(clean_model)
+        params.append(max(1, min(limit, 5000)))
+
         with self._lock, self._connect() as conn:
             rows = conn.execute(
-                """
+                f"""
                 SELECT l.id, l.created_at, l.event_type AS request_type, l.profile_id,
                        l.llm_model AS model, l.voice, l.duration_seconds AS audio_seconds,
                        l.tts_chars, l.cost_usd, l.total_ms, l.status,
                        l.summary, l.error, k.name AS key_name, k.origin_domain
                 FROM voice_usage_logs l
                 INNER JOIN voice_api_keys k ON k.id = l.api_key_id
-                WHERE k.organization_id = ?
+                WHERE k.organization_id = ? AND l.created_at >= ? AND l.created_at <= ? {extra}
                 ORDER BY l.id DESC
                 LIMIT ?
                 """,
-                (int(organization_id), max(1, min(limit, 300))),
+                params,
             ).fetchall()
             return [dict(r) for r in rows]
