@@ -365,8 +365,8 @@ def test_clean_text_for_tts_and_pipeline_strips_markdown_asterisks(tmp_path: Pat
     cleaned = clean_text_for_tts(raw)
     assert "*" not in cleaned
     assert "- " not in cleaned
-    assert "Miércoles 16 de diciembre a las 13:00" in cleaned
-    assert "Jueves 17 de diciembre a las 09:30" in cleaned
+    assert "Miércoles 16 de diciembre a la una de la tarde" in cleaned
+    assert "Jueves 17 de diciembre a las nueve y media de la mañana" in cleaned
 
     settings = Settings(
         app_env="test",
@@ -412,7 +412,7 @@ def test_clean_text_for_tts_and_pipeline_strips_markdown_asterisks(tmp_path: Pat
     asyncio.run(scenario())
     assert len(spoken_inputs) == 1
     assert "*" not in spoken_inputs[0]
-    assert "Miércoles 16 a las 13:00." == spoken_inputs[0]
+    assert "Miércoles 16 a la una de la tarde." == spoken_inputs[0]
     assert "PROHIBIDO usar Markdown" in captured_system_prompts[0]
 
 
@@ -509,3 +509,51 @@ def test_pipeline_tool_output_preserves_tool_name(tmp_path: Path) -> None:
         await session.close()
 
     asyncio.run(scenario())
+
+
+def test_spanish_spoken_normalizer_for_tts() -> None:
+    from app.pipeline.audio_utils import clean_text_for_tts
+
+    raw = "La Dra. Argudín atiende a las 16:00, 15:15 y 3:30 de la tarde por $35.00 USD."
+    out = clean_text_for_tts(raw)
+    assert "doctora Argudín" in out
+    assert "cuatro de la tarde" in out
+    assert "tres y cuarto de la tarde" in out
+    assert "tres y media de la tarde" in out
+    assert "35 dólares" in out
+    assert "16:00" not in out
+    assert "USD" not in out
+
+
+def test_rest_audio_transcriptions_endpoint_reuses_local_whisper(tmp_path: Path) -> None:
+    settings = Settings(
+        app_env="test",
+        data_dir=tmp_path,
+        admin_bootstrap_user="admin",
+        admin_bootstrap_password="secret_password",
+    )
+    app = create_app(settings)
+    app.state.config_store.update_operational_config(
+        {"stt": {"provider": "local", "model": "large-v3-turbo", "language": "es-419"}}
+    )
+    token = app.state.config_store.get_bearer_token()
+    client = TestClient(app)
+
+    fake_wav = pcm16_to_wav(b"\x00\x01" * 1600, sample_rate=16000)
+    with patch(
+        "app.api.transcriptions.transcribe_audio_bytes_local",
+        new=AsyncMock(return_value=("Hola quiero agendar una cita", 240, "large-v3-turbo")),
+    ):
+        res = client.post(
+            "/v1/audio/transcriptions",
+            headers={"Authorization": f"Bearer {token}"},
+            files={"file": ("nota.ogg", fake_wav, "audio/ogg")},
+            data={"language": "es", "tenant": "sigcrm_test", "agent_id": "12"},
+        )
+    assert res.status_code == 200
+    body = res.json()
+    assert body["ok"] is True
+    assert body["text"] == "Hola quiero agendar una cita"
+    assert body["provider"] == "local"
+    assert body["model"] == "large-v3-turbo"
+    assert body["duration_ms"] == 240

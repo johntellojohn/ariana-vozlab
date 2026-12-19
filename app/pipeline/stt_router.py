@@ -379,6 +379,79 @@ async def transcribe_segment_local(
     return await asyncio.to_thread(_transcribe_local_sync, pcm16_16k, model_size, language, models_dir)
 
 
+def _transcribe_audio_bytes_local_sync(
+    audio_bytes: bytes,
+    model_size: str,
+    language: str,
+    prompt: str,
+    models_dir: Path | None,
+) -> tuple[str, int, str]:
+    started = time.monotonic()
+    resolved_model = normalize_whisper_model(model_size)
+    model = _get_whisper_model(resolved_model, models_dir=models_dir)
+    iso_lang = (language or "es").split("-")[0].lower()
+    initial_prompt = (prompt or os.environ.get("VOZLAB_WHISPER_PROMPT", DEFAULT_WHISPER_PROMPT)).strip() or None
+    bio = io.BytesIO(audio_bytes)
+    segments, _ = model.transcribe(
+        bio,
+        language=iso_lang or "es",
+        beam_size=2,
+        best_of=1,
+        temperature=0.0,
+        vad_filter=True,
+        condition_on_previous_text=False,
+        initial_prompt=initial_prompt,
+        no_speech_threshold=0.6,
+        log_prob_threshold=-1.0,
+    )
+    text = filter_whisper_segments(segments)
+    elapsed_ms = max(1, int((time.monotonic() - started) * 1000))
+    return text, elapsed_ms, resolved_model
+
+
+async def transcribe_audio_bytes_local(
+    *,
+    audio_bytes: bytes,
+    model_size: str = "large-v3-turbo",
+    language: str = "es",
+    prompt: str = "",
+    models_dir: Path | None = None,
+) -> tuple[str, int, str]:
+    """Transcribe any audio container (ogg, opus, webm, mp3, wav, m4a) using hot Faster-Whisper."""
+    return await asyncio.to_thread(
+        _transcribe_audio_bytes_local_sync,
+        audio_bytes,
+        model_size,
+        language,
+        prompt,
+        models_dir,
+    )
+
+
+async def transcribe_audio_bytes_openai(
+    *,
+    api_key: str,
+    audio_bytes: bytes,
+    filename: str = "audio.ogg",
+    language: str = "es",
+    model: str = "gpt-4o-mini-transcribe",
+) -> tuple[str, int]:
+    """Transcribe uploaded audio bytes using OpenAI audio transcriptions API."""
+    started = time.monotonic()
+    bio = io.BytesIO(audio_bytes)
+    bio.name = filename or "audio.ogg"
+    iso_lang = (language or "es").split("-")[0].lower()
+    client = AsyncOpenAI(api_key=api_key)
+    resp = await client.audio.transcriptions.create(
+        model=model,
+        file=bio,
+        language=iso_lang or "es",
+        temperature=0,
+    )
+    elapsed_ms = max(1, int((time.monotonic() - started) * 1000))
+    return str(getattr(resp, "text", "") or "").strip(), elapsed_ms
+
+
 def warmup_local_stt(model_size: str = "base", models_dir: Path | None = None) -> None:
     """Preload Faster-Whisper model weights into memory."""
     _get_whisper_model(model_size, models_dir=models_dir)

@@ -13,6 +13,7 @@ from app import __version__
 from app.api.admin_api import router as admin_router
 from app.api.health import router as health_router
 from app.api.preview import router as preview_router
+from app.api.transcriptions import router as transcriptions_router
 from app.api.voices import router as voices_router
 from app.config import Settings, get_settings
 from app.pipeline.stt_router import warmup_local_stt
@@ -85,6 +86,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(health_router)
     app.include_router(voices_router)
     app.include_router(preview_router)
+    app.include_router(transcriptions_router)
     app.include_router(admin_router)
     app.include_router(realtime_ws_router)
 

@@ -18,6 +18,107 @@ _HEADING_PREFIX_RE = re.compile(r"^\s*#{1,6}\s+", re.MULTILINE)
 _BULLET_PREFIX_RE = re.compile(r"^\s*[-•*+]\s+", re.MULTILINE)
 _TRAILING_DASH_RE = re.compile(r"\s+-\s*$", re.MULTILINE)
 _EMPHASIS_UNDERSCORE_RE = re.compile(r"(?<!\w)_([^_]+)_(?!\w)")
+_CLOCK_TIME_RE = re.compile(
+    r"\b(?P<h>[01]?\d|2[0-3]):(?P<m>[0-5]\d)(?:\s*(?P<ampm>a\.?\s*m\.?|p\.?\s*m\.?|hrs?\.?|horas?))?(?P<next_period>\s+de(?:l)?\s+(?:la\s+)?(?:mañana|tarde|noche|madrugada|mediodía|mediodia))?\b",
+    re.IGNORECASE,
+)
+_CURRENCY_USD_RE = re.compile(r"\$\s*(?P<int>\d+)(?:\.(?P<dec>\d{1,2}))?(?:\s*(?:USD|US\$|dolares|dólares))?\b", re.IGNORECASE)
+_ABBREV_RULES: tuple[tuple[re.Pattern[str], str], ...] = (
+    (re.compile(r"\bDra\.\s*", re.IGNORECASE), "doctora "),
+    (re.compile(r"\bDr\.\s*", re.IGNORECASE), "doctor "),
+    (re.compile(r"\bSrta\.\s*", re.IGNORECASE), "señorita "),
+    (re.compile(r"\bSra\.\s*", re.IGNORECASE), "señora "),
+    (re.compile(r"\bSr\.\s*", re.IGNORECASE), "señor "),
+)
+_HOUR_WORDS = {
+    1: "una",
+    2: "dos",
+    3: "tres",
+    4: "cuatro",
+    5: "cinco",
+    6: "seis",
+    7: "siete",
+    8: "ocho",
+    9: "nueve",
+    10: "diez",
+    11: "once",
+    12: "doce",
+}
+
+
+def _clock_time_to_spanish(match: re.Match[str]) -> str:
+    hour = int(match.group("h"))
+    minute = int(match.group("m"))
+    ampm_raw = (match.group("ampm") or "").lower().replace(".", "").replace(" ", "")
+    next_period = (match.group("next_period") or "").strip()
+
+    period = ""
+    if next_period:
+        period = next_period
+    elif ampm_raw == "am":
+        period = "de la mañana" if hour < 12 else "de la madrugada"
+    elif ampm_raw == "pm":
+        if hour < 12:
+            hour += 12
+        period = "de la tarde" if hour < 19 else "de la noche"
+    else:
+        if hour == 0:
+            period = "de la madrugada"
+        elif hour < 12:
+            period = "de la mañana"
+        elif hour == 12 and minute == 0:
+            period = "del mediodía"
+        elif hour < 19:
+            period = "de la tarde"
+        else:
+            period = "de la noche"
+
+    hour12 = hour % 12
+    if hour12 == 0:
+        hour12 = 12
+    hour_word = _HOUR_WORDS.get(hour12, str(hour12))
+
+    if minute == 0:
+        time_part = hour_word
+    elif minute == 15:
+        time_part = f"{hour_word} y cuarto"
+    elif minute == 30:
+        time_part = f"{hour_word} y media"
+    else:
+        time_part = f"{hour_word} y {minute}"
+
+    return f"{time_part} {period}".strip()
+
+
+def _currency_to_spanish(match: re.Match[str]) -> str:
+    whole = int(match.group("int"))
+    dec_raw = match.group("dec")
+    unit = "dólar" if whole == 1 else "dólares"
+    if not dec_raw or int(dec_raw) == 0:
+        return f"{whole} {unit}"
+    cents = int(dec_raw.ljust(2, "0"))
+    cent_unit = "centavo" if cents == 1 else "centavos"
+    return f"{whole} {unit} con {cents} {cent_unit}"
+
+
+def normalize_spanish_for_tts(text: str) -> str:
+    """Convert clock times (16:00), abbreviations (Dra.) and USD prices into natural spoken Spanish."""
+    if not text:
+        return ""
+    out = text
+    for pattern, repl in _ABBREV_RULES:
+        out = pattern.sub(repl, out)
+    out = _CLOCK_TIME_RE.sub(_clock_time_to_spanish, out)
+    out = re.sub(r"\ba las una\b", "a la una", out, flags=re.IGNORECASE)
+    out = _CURRENCY_USD_RE.sub(_currency_to_spanish, out)
+    # Avoid duplicated periods like "de la tarde de la tarde" if LLM already wrote "3:00 de la tarde"
+    out = re.sub(
+        r"\b(de la mañana|de la tarde|de la noche|del mediodía|de la madrugada)\s+\1\b",
+        r"\1",
+        out,
+        flags=re.IGNORECASE,
+    )
+    return out
 
 
 def clean_text_for_tts(text: str) -> str:
@@ -37,6 +138,7 @@ def clean_text_for_tts(text: str) -> str:
     cleaned = cleaned.replace("**", "").replace("__", "").replace("~~", "").replace("`", "")
     cleaned = cleaned.replace("*", "")
     cleaned = _EMPHASIS_UNDERSCORE_RE.sub(r"\1", cleaned)
+    cleaned = normalize_spanish_for_tts(cleaned)
 
     lines = [line.strip() for line in cleaned.splitlines()]
     lines = [line for line in lines if line and not re.fullmatch(r"[-_=*~.:\s]+", line)]
