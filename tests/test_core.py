@@ -19,8 +19,8 @@ def _make_client(tmp_path: Path) -> tuple[TestClient, str]:
         admin_bootstrap_password="initial_password_123",
     )
     app = create_app(settings)
-    token = app.state.config_store.get_bearer_token()
-    return TestClient(app), token
+    created = app.state.platform_store.create_api_key(name="Test Suite Key")
+    return TestClient(app), created["plaintext_key"]
 
 
 def test_health_endpoint_reports_ok(tmp_path: Path) -> None:
@@ -59,7 +59,7 @@ def test_admin_login_config_encryption_and_password_update(tmp_path: Path) -> No
         follow_redirects=False,
     )
     assert login_res.status_code == 302
-    assert login_res.headers["location"] == "/admin"
+    assert login_res.headers["location"] == "/app"
 
     # Save STT secret and verify encrypted file does not store plaintext secret.
     save_res = client.post(

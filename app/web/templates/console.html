@@ -1,0 +1,639 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Ariana VozLab Platform — Consola</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <aside class="sidebar">
+      <div class="sidebar-brand">
+        <div class="brand-lockup">
+          <span class="brand-mark">V</span>
+          <span>ARIANA VOZLAB</span>
+        </div>
+        <span class="sidebar-port">:{{ host_port }}</span>
+      </div>
+
+      <nav class="nav-group">
+        <button class="nav-item active" data-view="home">⌂ &nbsp;Inicio</button>
+        <button class="nav-item" data-view="profiles">🎙 &nbsp;Perfiles y Tarifas</button>
+        <button class="nav-item" data-view="keys">🔑 &nbsp;API Keys (Tokens)</button>
+        <button class="nav-item" data-view="billing">💳 &nbsp;Consumo y Facturación</button>
+        <button class="nav-item" data-view="logs">≡ &nbsp;Logs y Auditoría</button>
+        <button class="nav-item" data-view="playground">🎧 &nbsp;Voice Playground</button>
+        <div class="nav-sep"></div>
+        <a class="nav-item" href="/docs" target="_blank">📘 &nbsp;Documentación API ↗</a>
+        <button class="nav-item" data-view="settings">⚙ &nbsp;Configuración</button>
+      </nav>
+
+      <div class="sidebar-footer">
+        <div class="user-chip">
+          <div class="user-avatar">{{ username[:1].upper() }}</div>
+          <div class="user-meta">
+            <div class="user-name">{{ username }}</div>
+            <div class="user-role">admin · v{{ version }}</div>
+          </div>
+        </div>
+        <button class="btn btn-sm" id="logoutBtn" title="Cerrar sesión">Salir</button>
+      </div>
+    </aside>
+
+    <main class="main-area">
+      <!-- ==================== HOME / DASHBOARD ==================== -->
+      <section id="view-home" class="view-panel active">
+        <div class="home-layout">
+          <div>
+            <div class="hero-banner">
+              <div>
+                <h2>Ariana VozLab Platform</h2>
+                <p>Microservicio comercial de voz en tiempo real, transcripción STT GPU y síntesis multi-motor (Kokoro, Piper, Azure LATAM, OpenAI, ElevenLabs) con tokens por cliente y tarifas inmutables.</p>
+                <div style="margin-top:14px; display:flex; gap:10px; flex-wrap:wrap;">
+                  <a href="/docs" target="_blank" class="btn btn-primary">Leer Documentación API</a>
+                  <button class="btn" onclick="openCreateKeyModal()">+ Crear API Key</button>
+                  <button class="btn" onclick="switchView('playground')">🎧 Probar Voz</button>
+                </div>
+              </div>
+              <div style="text-align:right;" class="mono muted">
+                <div style="color:#34d399; font-weight:700;">ENDPOINT BASE</div>
+                <div style="color:#fff; margin-top:4px;">{{ public_base_url }}</div>
+                <div style="font-size:11px; margin-top:4px;">WS: /ws/realtime · STT: /v1/audio/transcriptions</div>
+              </div>
+            </div>
+
+            <div class="section-header">
+              <div>
+                <h1 class="section-title">Resumen de Operación</h1>
+                <p class="section-sub">Minutos de voz, latencias en vivo, facturación y estado de GPU / motores.</p>
+              </div>
+              <div style="display:flex; gap:10px; align-items:center;">
+                <div class="range-pills" id="rangePills">
+                  <button class="range-pill" data-days="1">24h</button>
+                  <button class="range-pill active" data-days="7">7d</button>
+                  <button class="range-pill" data-days="14">14d</button>
+                  <button class="range-pill" data-days="30">30d</button>
+                </div>
+                <button class="btn btn-primary" onclick="openCreateKeyModal()">+ API Key</button>
+              </div>
+            </div>
+
+            <div class="kpi-grid">
+              <div class="card">
+                <div class="kpi-label"><span>Minutos de voz (Llamadas + STT)</span><span id="kpiCallsSub" class="mono"></span></div>
+                <div class="kpi-value" id="kpiTotalMinutes">0.00 min</div>
+                <svg class="sparkline" id="sparkMinutes" viewBox="0 0 200 36" preserveAspectRatio="none"></svg>
+              </div>
+              <div class="card">
+                <div class="kpi-label"><span>Peticiones y latencias</span><span id="kpiLatencySub" class="mono"></span></div>
+                <div class="kpi-value" id="kpiTotalRequests">0</div>
+                <svg class="sparkline" id="sparkEvents" viewBox="0 0 200 36" preserveAspectRatio="none"></svg>
+              </div>
+              <div class="card">
+                <div class="kpi-label"><span>Consumo periodo</span><span class="badge badge-green">USD</span></div>
+                <div class="kpi-value" id="kpiPeriodSpend">$0.0000</div>
+                <svg class="sparkline" id="sparkSpend" viewBox="0 0 200 36" preserveAspectRatio="none"></svg>
+              </div>
+              <div class="card">
+                <div class="kpi-label"><span>Por cobrar (Post-pago)</span><span class="badge badge-amber">Deuda</span></div>
+                <div class="kpi-value" id="kpiAmountDue">$0.0000</div>
+                <div class="kpi-foot" id="kpiKeysFoot">0 keys activas</div>
+              </div>
+              <div class="card">
+                <div class="kpi-label"><span>Balance créditos (Pre-pago)</span><span class="badge badge-cyan">Créditos</span></div>
+                <div class="kpi-value" id="kpiCreditBalance">$0.0000</div>
+                <div class="kpi-foot"><button class="btn btn-sm" style="margin-top:6px;" onclick="switchView('billing')">Ver estado de cuenta</button></div>
+              </div>
+              <div class="card">
+                <div class="kpi-label"><span>GPU Local (Whisper / Audio)</span><span id="kpiGpuBadge" class="badge">—</span></div>
+                <div class="kpi-value" id="kpiGpuMem" style="font-size:17px;">Detectando...</div>
+                <div class="bar-track"><div class="bar-fill" id="kpiGpuBar" style="width:0%;"></div></div>
+                <div class="kpi-foot" id="kpiGpuFoot" style="margin-top:6px;">Sin lectura nvidia-smi</div>
+              </div>
+            </div>
+
+            <div class="card">
+              <div class="section-header" style="margin-bottom:12px;">
+                <div>
+                  <h3 style="margin:0; font-size:15px;">Estado de Motores STT / LLM / TTS</h3>
+                  <p class="section-sub">Disponibilidad en tiempo real para llamadas WhatsApp, PBX Asterisk y audios.</p>
+                </div>
+                <div style="display:flex; gap:8px;">
+                  <button class="btn btn-sm" onclick="switchView('settings')">⚙ Configurar</button>
+                  <button class="btn btn-sm" onclick="loadDashboard()">↻ Actualizar</button>
+                </div>
+              </div>
+              <div id="homeProvidersGrid" class="provider-grid"></div>
+            </div>
+          </div>
+
+          <!-- Right rail: Voice Profiles -->
+          <aside class="card" style="padding:16px;">
+            <div class="rail-title">Catálogo de perfiles de voz</div>
+            <div id="homeProfilesRail" style="display:flex; flex-direction:column; gap:6px;"></div>
+            <div style="margin-top:14px; padding-top:12px; border-top:1px solid var(--border);">
+              <button class="btn" style="width:100%; justify-content:center;" onclick="switchView('profiles')">Administrar perfiles y tarifas</button>
+            </div>
+          </aside>
+        </div>
+      </section>
+
+      <!-- ==================== PROFILES & PRICING ==================== -->
+      <section id="view-profiles" class="view-panel">
+        <div class="section-header">
+          <div>
+            <h1 class="section-title">Perfiles de Voz y Tarifas Versionadas</h1>
+            <p class="section-sub">Define precios por minuto de llamada, minuto STT y 1k caracteres TTS. Cada cambio crea una versión inmutable sin alterar facturas anteriores.</p>
+          </div>
+          <button class="btn" onclick="loadProfiles()">↻ Actualizar</button>
+        </div>
+
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Perfil VozLab</th>
+                <th>Nivel / Descripción</th>
+                <th>Motor TTS / Voz Default</th>
+                <th>Llamada (USD/min)</th>
+                <th>STT (USD/min)</th>
+                <th>TTS (USD/1k chars)</th>
+                <th>Estado</th>
+                <th>Acciones</th>
+              </tr>
+            </thead>
+            <tbody id="profilesTableBody"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- ==================== API KEYS ==================== -->
+      <section id="view-keys" class="view-panel">
+        <div class="section-header">
+          <div>
+            <h1 class="section-title">API Keys (Un token por Cliente / Demo)</h1>
+            <p class="section-sub">El token estático antiguo ya no funciona. Genera claves <code class="mono">vl_live_...</code> con permisos por servicio, perfiles permitidos y topes de consumo.</p>
+          </div>
+          <button class="btn btn-primary" onclick="openCreateKeyModal()">+ Crear API Key</button>
+        </div>
+
+        <div id="newKeyBanner" class="secret-banner hidden"></div>
+
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Nombre / Cliente</th>
+                <th>Prefijo</th>
+                <th>Modo Cobro</th>
+                <th>Servicios / Perfiles</th>
+                <th>Uso Acumulado</th>
+                <th>Deuda / Saldo</th>
+                <th>Estado</th>
+                <th>Acciones</th>
+              </tr>
+            </thead>
+            <tbody id="keysTableBody"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- ==================== BILLING / STATEMENTS ==================== -->
+      <section id="view-billing" class="view-panel">
+        <div class="section-header">
+          <div>
+            <h1 class="section-title">Consumo y Facturación Histórica</h1>
+            <p class="section-sub">Consulta minutos, transcripciones, caracteres TTS y saldos por cliente con tarifas congeladas por versión.</p>
+          </div>
+          <div style="display:flex; gap:8px; flex-wrap:wrap;">
+            <button class="btn" onclick="openLedgerModal()">+ Registrar Pago / Recarga</button>
+            <button class="btn btn-accent" onclick="exportBillingCsv()">⬇ Exportar CSV</button>
+          </div>
+        </div>
+
+        <div class="card" style="margin-bottom:16px; display:flex; gap:12px; flex-wrap:wrap; align-items:end;">
+          <div class="field" style="min-width:260px;">
+            <label>Cliente / API Key</label>
+            <select id="billKeySelect" class="select" onchange="loadBilling()"><option value="">Todos los clientes</option></select>
+          </div>
+          <button class="btn btn-primary" onclick="loadBilling()">Consultar</button>
+        </div>
+
+        <div class="kpi-grid" style="grid-template-columns:repeat(4, minmax(0, 1fr));">
+          <div class="card">
+            <div class="kpi-label">Minutos acumulados</div>
+            <div class="kpi-value" id="billMinutes">0.00 min</div>
+          </div>
+          <div class="card">
+            <div class="kpi-label">Consumido acumulado</div>
+            <div class="kpi-value" id="billConsumed">$0.0000</div>
+          </div>
+          <div class="card">
+            <div class="kpi-label">Pagos recibidos</div>
+            <div class="kpi-value" id="billPaid">$0.0000</div>
+          </div>
+          <div class="card">
+            <div class="kpi-label">Por cobrar / Créditos</div>
+            <div class="kpi-value" id="billDueOrCredit">$0.0000</div>
+          </div>
+        </div>
+
+        <h3 style="margin:18px 0 10px; font-size:15px;">Desglose por Perfil y Servicio</h3>
+        <div class="table-wrap" style="margin-bottom:20px;">
+          <table>
+            <thead>
+              <tr>
+                <th>Perfil</th>
+                <th>Servicio</th>
+                <th>Eventos</th>
+                <th>Minutos</th>
+                <th>Chars TTS</th>
+                <th>Subtotal USD</th>
+              </tr>
+            </thead>
+            <tbody id="billProfileBody"></tbody>
+          </table>
+        </div>
+
+        <h3 style="margin:18px 0 10px; font-size:15px;">Movimientos de Pagos, Recargas y Ajustes</h3>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Fecha UTC</th>
+                <th>API Key</th>
+                <th>Tipo</th>
+                <th>Monto USD</th>
+                <th>Nota</th>
+                <th>Por</th>
+              </tr>
+            </thead>
+            <tbody id="billLedgerBody"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- ==================== LOGS & AUDIT ==================== -->
+      <section id="view-logs" class="view-panel">
+        <div class="section-header">
+          <div>
+            <h1 class="section-title">Logs y Auditoría de Voz</h1>
+            <p class="section-sub">Trazabilidad completa de llamadas Realtime, turnos, transcripciones STT y síntesis TTS.</p>
+          </div>
+          <button class="btn" onclick="loadLogs()">↻ Actualizar</button>
+        </div>
+
+        <div class="card" style="margin-bottom:14px; display:flex; gap:10px; flex-wrap:wrap; align-items:end;">
+          <div class="field" style="min-width:190px;">
+            <label>API Key</label>
+            <select id="logKeyFilter" class="select" onchange="loadLogs()"><option value="">Todas</option></select>
+          </div>
+          <div class="field" style="min-width:170px;">
+            <label>Evento</label>
+            <select id="logEventFilter" class="select" onchange="loadLogs()">
+              <option value="">Todos</option>
+              <option value="realtime_call">realtime_call</option>
+              <option value="voice_turn">voice_turn</option>
+              <option value="audio_transcription">audio_transcription</option>
+              <option value="tts_preview">tts_preview</option>
+              <option value="tts_speech">tts_speech</option>
+              <option value="web_playground_call">web_playground_call</option>
+            </select>
+          </div>
+          <div class="field" style="min-width:130px;">
+            <label>Estado</label>
+            <select id="logStatusFilter" class="select" onchange="loadLogs()">
+              <option value="">Todos</option>
+              <option value="ok">ok</option>
+              <option value="error">error</option>
+            </select>
+          </div>
+          <div class="field" style="min-width:160px;">
+            <label>Tenant</label>
+            <input id="logTenantFilter" class="input" placeholder="Ej. sigcrm_..." onkeydown="if(event.key==='Enter') loadLogs();" />
+          </div>
+          <button class="btn btn-primary" onclick="loadLogs()">Filtrar</button>
+        </div>
+
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Fecha UTC</th>
+                <th>API Key / Tenant</th>
+                <th>Evento / Perfil</th>
+                <th>Duración / Chars</th>
+                <th>Latencias (STT/LLM/TTS)</th>
+                <th>Costo USD</th>
+                <th>Estado</th>
+                <th>Detalle</th>
+              </tr>
+            </thead>
+            <tbody id="logsTableBody"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- ==================== VOICE PLAYGROUND ==================== -->
+      <section id="view-playground" class="view-panel">
+        <div class="section-header">
+          <div>
+            <h1 class="section-title">Voice Playground</h1>
+            <p class="section-sub">Prueba llamadas en vivo con micrófono, transcripción de audios STT y voces TTS sin consumir saldo de clientes.</p>
+          </div>
+        </div>
+
+        <div class="pg-tabs">
+          <button class="pg-tab active" data-pg="tts" onclick="switchPgTab('tts')">🔊 Probar Voces (TTS)</button>
+          <button class="pg-tab" data-pg="stt" onclick="switchPgTab('stt')">🎤 Transcribir Audio (STT)</button>
+          <button class="pg-tab" data-pg="call" onclick="switchPgTab('call')">📞 Llamada en Vivo (Mic)</button>
+        </div>
+
+        <!-- TTS Playground -->
+        <div id="pg-tts" class="pg-panel active">
+          <div class="pg-layout">
+            <div class="card" style="display:flex; flex-direction:column; gap:12px;">
+              <div class="field">
+                <label>Perfil de Voz</label>
+                <select id="pgTtsProfile" class="select" onchange="syncTtsVoices('pgTtsProfile','pgTtsVoice')"></select>
+              </div>
+              <div class="field">
+                <label>Voz</label>
+                <select id="pgTtsVoice" class="select"></select>
+              </div>
+              <div class="field">
+                <label>Velocidad (0.5 - 1.5)</label>
+                <input id="pgTtsSpeed" type="number" step="0.05" min="0.5" max="1.5" value="1.0" class="input" />
+              </div>
+              <button id="pgTtsBtn" class="btn btn-accent" onclick="runPlaygroundTts()">▶ Sintetizar y Escuchar</button>
+              <div id="pgTtsMeta" class="muted mono" style="font-size:11.5px; line-height:1.6;"></div>
+            </div>
+            <div class="card" style="display:flex; flex-direction:column; gap:14px;">
+              <div class="field">
+                <label>Texto a pronunciar (prueba el normalizador hablado: horas, precios, abreviaturas)</label>
+                <textarea id="pgTtsText" class="textarea" style="min-height:130px;">Hola, bienvenida a Clínica Sancho. La Dra. Argudín tiene cita disponible el lunes 21 de diciembre a las 16:00 por $35.00 USD. ¿Deseas confirmarla?</textarea>
+              </div>
+              <div>
+                <audio id="pgTtsAudio" controls style="width:100%;"></audio>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- STT Playground -->
+        <div id="pg-stt" class="pg-panel">
+          <div class="pg-layout">
+            <div class="card" style="display:flex; flex-direction:column; gap:12px;">
+              <div class="field">
+                <label>Idioma</label>
+                <input id="pgSttLang" class="input" value="es" />
+              </div>
+              <div class="field">
+                <label>Subir archivo de audio (.ogg, .mp3, .wav, .webm, .m4a)</label>
+                <input id="pgSttFile" type="file" accept="audio/*" class="input" />
+              </div>
+              <button id="pgSttUploadBtn" class="btn btn-primary" onclick="runPlaygroundSttFile()">Transcribir archivo</button>
+              <div class="nav-sep" style="margin:4px 0;"></div>
+              <div style="display:flex; gap:8px;">
+                <button id="pgRecStartBtn" class="btn btn-accent" style="flex:1; justify-content:center;" onclick="startSttRecording()">🎙 Grabar nota</button>
+                <button id="pgRecStopBtn" class="btn btn-danger hidden" style="flex:1; justify-content:center;" onclick="stopSttRecording()">■ Detener y transcribir</button>
+              </div>
+              <div id="pgSttMeta" class="muted mono" style="font-size:11.5px; line-height:1.6;"></div>
+            </div>
+            <div class="card" style="display:flex; flex-direction:column; gap:10px;">
+              <label style="font-size:12px; font-weight:600; color:var(--text-muted);">Resultado de transcripción</label>
+              <div id="pgSttOutput" class="chat-box" style="height:260px;">
+                <div class="muted" style="font-size:13px;">Graba una nota de voz o sube un archivo para medir la precisión y latencia de Faster-Whisper GPU.</div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Live Call Simulator -->
+        <div id="pg-call" class="pg-panel">
+          <div class="pg-layout">
+            <div class="card" style="display:flex; flex-direction:column; gap:12px;">
+              <div class="field">
+                <label>Perfil de Voz</label>
+                <select id="simProfile" class="select" onchange="syncTtsVoices('simProfile','simVoice')"></select>
+              </div>
+              <div class="field">
+                <label>Voz</label>
+                <select id="simVoice" class="select"></select>
+              </div>
+              <div class="field">
+                <label>Velocidad</label>
+                <input id="simSpeed" type="number" step="0.05" min="0.5" max="1.5" value="1.0" class="input" />
+              </div>
+              <label class="check-chip">
+                <input id="simEchoGuard" type="checkbox" checked />
+                <span>Protección anti-eco (altavoces)</span>
+              </label>
+              <div class="field">
+                <label>Prompt del asistente</label>
+                <textarea id="simInstructions" class="textarea">Eres Ariana, asistente de voz de Clínica Sancho. Responde en español en máximo 2 frases cortas, cálidas y naturales.</textarea>
+              </div>
+              <div style="display:flex; gap:8px;">
+                <button id="simStartBtn" class="btn btn-accent" style="flex:1; justify-content:center;" onclick="startLiveCall()">🎙 Iniciar llamada</button>
+                <button id="simStopBtn" class="btn btn-danger hidden" style="flex:1; justify-content:center;" onclick="stopLiveCall()">■ Colgar</button>
+              </div>
+              <div>
+                <div id="simStatus" class="muted mono" style="font-size:11.5px; margin-bottom:5px;">Estado: desconectado</div>
+                <progress id="simLevel" class="vu-meter" value="0" max="100"></progress>
+              </div>
+            </div>
+            <div class="card" style="display:flex; flex-direction:column; gap:10px;">
+              <label style="font-size:12px; font-weight:600; color:var(--text-muted);">Transcripción en tiempo real (/ws/web-call)</label>
+              <div id="simTranscript" class="chat-box">
+                <div class="muted" style="font-size:13px;">Presiona <strong>Iniciar llamada</strong> y habla por tu micrófono para probar VAD → STT → LLM → TTS en vivo.</div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== SETTINGS ==================== -->
+      <section id="view-settings" class="view-panel">
+        <div class="section-header">
+          <div>
+            <h1 class="section-title">Configuración del Servidor y Motores</h1>
+            <p class="section-sub">Todas las credenciales se almacenan cifradas con Fernet en <code class="mono">data/config.enc.json</code>.</p>
+          </div>
+          <button class="btn btn-accent" onclick="saveServerConfig()">💾 Guardar Configuración</button>
+        </div>
+
+        <div class="form-grid" style="gap:16px;">
+          <!-- STT -->
+          <div class="card">
+            <div class="section-header" style="margin-bottom:12px;">
+              <h3 style="margin:0; font-size:15px;">1. Speech-to-Text (STT)</h3>
+              <span id="cfgSttBadge" class="badge">—</span>
+            </div>
+            <div class="form-grid">
+              <div class="field">
+                <label>Proveedor STT</label>
+                <select id="cfg_stt_provider" class="select">
+                  <option value="local">Local Faster-Whisper GPU ($0)</option>
+                  <option value="deepgram">Deepgram Live WS</option>
+                  <option value="openai">OpenAI Transcribe</option>
+                </select>
+              </div>
+              <div class="field">
+                <label>Modelo STT</label>
+                <input id="cfg_stt_model" class="input" placeholder="large-v3-turbo / nova-3" />
+              </div>
+              <div class="field">
+                <label>Idioma por defecto</label>
+                <input id="cfg_stt_language" class="input" placeholder="es" />
+              </div>
+              <div class="field">
+                <label>Deepgram API Key (opcional)</label>
+                <input id="cfg_stt_api_key" type="password" class="input" placeholder="Dejar vacío para conservar" />
+              </div>
+            </div>
+          </div>
+
+          <!-- LLM -->
+          <div class="card">
+            <div class="section-header" style="margin-bottom:12px;">
+              <h3 style="margin:0; font-size:15px;">2. Cerebro de Texto (Fallback Playground)</h3>
+              <span id="cfgLlmBadge" class="badge">—</span>
+            </div>
+            <div class="form-grid">
+              <div class="field">
+                <label>Proveedor LLM</label>
+                <select id="cfg_llm_provider" class="select">
+                  <option value="openai">OpenAI</option>
+                  <option value="deepseek">DeepSeek</option>
+                  <option value="ollama">Ollama / Ariana LLM</option>
+                </select>
+              </div>
+              <div class="field">
+                <label>Modelo LLM</label>
+                <input id="cfg_llm_model" class="input" placeholder="gpt-4.1-mini" />
+              </div>
+              <div class="field full">
+                <label>Base URL Ollama / Ariana LLM</label>
+                <input id="cfg_ollama_base_url" class="input" placeholder="http://127.0.0.1:11434/v1" />
+              </div>
+              <div class="field">
+                <label>OpenAI API Key</label>
+                <input id="cfg_openai_api_key" type="password" class="input" placeholder="Dejar vacío para conservar" />
+              </div>
+              <div class="field">
+                <label>DeepSeek API Key</label>
+                <input id="cfg_deepseek_api_key" type="password" class="input" placeholder="Dejar vacío para conservar" />
+              </div>
+            </div>
+          </div>
+
+          <!-- TTS -->
+          <div class="card full" style="grid-column: 1 / -1;">
+            <div class="section-header" style="margin-bottom:12px;">
+              <h3 style="margin:0; font-size:15px;">3. Text-to-Speech (TTS Multi-Motor)</h3>
+              <span id="cfgTtsBadge" class="badge">—</span>
+            </div>
+            <div class="form-grid">
+              <div class="field">
+                <label>Motor TTS por defecto (para vozlab-es-rapido)</label>
+                <select id="cfg_tts_provider" class="select">
+                  <option value="kokoro">Kokoro-82M ONNX Local ($0)</option>
+                  <option value="piper">Piper Local CPU ($0)</option>
+                  <option value="azure">Azure Neural TTS (Ecuador / LATAM)</option>
+                  <option value="openai">OpenAI TTS (gpt-4o-mini-tts)</option>
+                  <option value="elevenlabs">ElevenLabs Flash v2.5</option>
+                  <option value="cartesia">Cartesia Sonic</option>
+                </select>
+              </div>
+              <div class="field">
+                <label>Modelo TTS</label>
+                <input id="cfg_tts_model" class="input" placeholder="kokoro-v1.0" />
+              </div>
+              <div class="field">
+                <label>Voz por defecto</label>
+                <input id="cfg_tts_default_voice" class="input" placeholder="ef_dora" />
+              </div>
+              <div class="field">
+                <label>Azure Region</label>
+                <input id="cfg_azure_region" class="input" placeholder="eastus" />
+              </div>
+              <div class="field">
+                <label>Azure Speech API Key</label>
+                <input id="cfg_azure_api_key" type="password" class="input" placeholder="Dejar vacío para conservar" />
+              </div>
+              <div class="field">
+                <label>ElevenLabs API Key</label>
+                <input id="cfg_elevenlabs_api_key" type="password" class="input" placeholder="Dejar vacío para conservar" />
+              </div>
+              <div class="field">
+                <label>Cartesia API Key</label>
+                <input id="cfg_cartesia_api_key" type="password" class="input" placeholder="Dejar vacío para conservar" />
+              </div>
+            </div>
+          </div>
+
+          <!-- VAD & Integration -->
+          <div class="card">
+            <h3 style="margin-top:0; font-size:15px;">4. VAD, Latencia e Integración</h3>
+            <div class="form-grid">
+              <div class="field">
+                <label>VAD Threshold (0.1 - 0.9)</label>
+                <input id="cfg_vad_threshold" type="number" step="0.05" class="input" />
+              </div>
+              <div class="field">
+                <label>Silencio fin de turno (ms)</label>
+                <input id="cfg_vad_min_silence_ms" type="number" step="50" class="input" />
+              </div>
+              <div class="field">
+                <label>Barge-in (Interrupción)</label>
+                <select id="cfg_barge_in_enabled" class="select">
+                  <option value="true">Activado</option>
+                  <option value="false">Desactivado</option>
+                </select>
+              </div>
+              <div class="field">
+                <label>CORS Origins</label>
+                <input id="cfg_allowed_cors" class="input" placeholder="*" />
+              </div>
+              <div class="field full">
+                <label>EVA Base URL (referencia)</label>
+                <input id="cfg_eva_base_url" class="input" placeholder="https://arianaoficial.sigcrm.pro" />
+              </div>
+            </div>
+          </div>
+
+          <!-- Admin Security -->
+          <div class="card">
+            <h3 style="margin-top:0; font-size:15px;">5. Seguridad de Administrador</h3>
+            <div class="field" style="margin-bottom:10px;">
+              <label>Contraseña actual</label>
+              <input id="sec_cur_pass" type="password" class="input" />
+            </div>
+            <div class="field" style="margin-bottom:10px;">
+              <label>Nuevo usuario (opcional)</label>
+              <input id="sec_new_user" type="text" class="input" placeholder="Dejar vacío para mantener" />
+            </div>
+            <div class="field" style="margin-bottom:14px;">
+              <label>Nueva contraseña (mínimo 6 caracteres)</label>
+              <input id="sec_new_pass" type="password" class="input" />
+            </div>
+            <button class="btn btn-primary" onclick="changeAdminPassword()">Actualizar credenciales</button>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- ==================== MODALS ==================== -->
+  <div id="modalBackdrop" class="modal-backdrop">
+    <div class="modal" id="modalContent"></div>
+  </div>
+  <div id="toast" class="toast"></div>
+
+  <script>
+    window.VOZLAB_PUBLIC_URL = {{ public_base_url | tojson }};
+  </script>
+  <script src="/static/app.js"></script>
+</body>
+</html>

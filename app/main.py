@@ -1,4 +1,4 @@
-"""FastAPI application factory for Ariana VozLab."""
+"""FastAPI application factory for Ariana VozLab Platform."""
 
 from __future__ import annotations
 
@@ -6,8 +6,11 @@ import asyncio
 import logging
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
+from pathlib import Path
+
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles
 
 from app import __version__
 from app.api.admin_api import router as admin_router
@@ -20,6 +23,7 @@ from app.pipeline.stt_router import warmup_local_stt
 from app.pipeline.tts_router import warmup_local_tts
 from app.realtime_ws.server import router as realtime_ws_router
 from app.storage.config_store import EncryptedConfigStore
+from app.storage.platform_store import VoicePlatformStore
 from app.storage.request_store import RequestLogStore
 
 logger = logging.getLogger("uvicorn.error")
@@ -51,6 +55,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     resolved_settings = settings or get_settings()
     config_store = EncryptedConfigStore(resolved_settings)
     request_store = RequestLogStore(resolved_settings.data_dir)
+    platform_store = VoicePlatformStore(resolved_settings.data_dir)
 
     @asynccontextmanager
     async def lifespan(_: FastAPI):
@@ -64,14 +69,19 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app = FastAPI(
         title=resolved_settings.app_name,
         version=__version__,
-        docs_url="/api/docs" if resolved_settings.app_env != "production" else None,
+        docs_url="/swagger",
         redoc_url=None,
         lifespan=lifespan,
     )
     app.state.settings = resolved_settings
     app.state.config_store = config_store
     app.state.request_store = request_store
+    app.state.platform_store = platform_store
     app.state.started_at = datetime.now(timezone.utc)
+
+    static_dir = Path(__file__).resolve().parent / "web" / "static"
+    static_dir.mkdir(parents=True, exist_ok=True)
+    app.mount("/static", StaticFiles(directory=str(static_dir)), name="static")
 
     cors_raw = str(config_store.get_all().get("integration", {}).get("allowed_cors_origins", "*"))
     origins = [item.strip() for item in cors_raw.split(",") if item.strip()] or ["*"]

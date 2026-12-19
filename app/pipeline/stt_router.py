@@ -415,18 +415,19 @@ def decode_audio_bytes_to_float32_16k(audio_bytes: bytes) -> np.ndarray:
     return pcm16.astype(np.float32) / 32768.0
 
 
-def _transcribe_audio_bytes_local_sync(
+def _transcribe_audio_bytes_local_with_meta_sync(
     audio_bytes: bytes,
     model_size: str,
     language: str,
     prompt: str,
     models_dir: Path | None,
-) -> tuple[str, int, str]:
+) -> tuple[str, int, str, float]:
     started = time.monotonic()
     resolved_model = normalize_whisper_model(model_size)
     samples = decode_audio_bytes_to_float32_16k(audio_bytes)
+    duration_seconds = round(float(samples.size) / 16000.0, 2) if samples.size > 0 else 0.0
     if samples.size < 1600:
-        return "", max(1, int((time.monotonic() - started) * 1000)), resolved_model
+        return "", max(1, int((time.monotonic() - started) * 1000)), resolved_model, duration_seconds
 
     model = _get_whisper_model(resolved_model, models_dir=models_dir)
     iso_lang = (language or "es").split("-")[0].lower()
@@ -445,7 +446,35 @@ def _transcribe_audio_bytes_local_sync(
     )
     text = filter_whisper_segments(segments)
     elapsed_ms = max(1, int((time.monotonic() - started) * 1000))
-    return text, elapsed_ms, resolved_model
+    return text, elapsed_ms, resolved_model, duration_seconds
+
+
+def estimate_audio_duration_seconds(audio_bytes: bytes) -> float:
+    """Measure real audio duration in seconds via PyAV decoding (0.0 if unreadable)."""
+    try:
+        samples = decode_audio_bytes_to_float32_16k(audio_bytes)
+        return round(float(samples.size) / 16000.0, 2) if samples.size > 0 else 0.0
+    except Exception:
+        return 0.0
+
+
+async def transcribe_audio_bytes_local_with_meta(
+    *,
+    audio_bytes: bytes,
+    model_size: str = "large-v3-turbo",
+    language: str = "es",
+    prompt: str = "",
+    models_dir: Path | None = None,
+) -> tuple[str, int, str, float]:
+    """Transcribe any audio container and return (text, elapsed_ms, resolved_model, duration_seconds)."""
+    return await asyncio.to_thread(
+        _transcribe_audio_bytes_local_with_meta_sync,
+        audio_bytes,
+        model_size,
+        language,
+        prompt,
+        models_dir,
+    )
 
 
 async def transcribe_audio_bytes_local(
@@ -457,14 +486,14 @@ async def transcribe_audio_bytes_local(
     models_dir: Path | None = None,
 ) -> tuple[str, int, str]:
     """Transcribe any audio container (ogg, opus, webm, mp3, wav, m4a) using hot Faster-Whisper."""
-    return await asyncio.to_thread(
-        _transcribe_audio_bytes_local_sync,
-        audio_bytes,
-        model_size,
-        language,
-        prompt,
-        models_dir,
+    text, elapsed_ms, resolved_model, _ = await transcribe_audio_bytes_local_with_meta(
+        audio_bytes=audio_bytes,
+        model_size=model_size,
+        language=language,
+        prompt=prompt,
+        models_dir=models_dir,
     )
+    return text, elapsed_ms, resolved_model
 
 
 async def transcribe_audio_bytes_openai(

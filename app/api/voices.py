@@ -1,79 +1,17 @@
-"""Voice profiles and audio model catalog endpoints for EVA integration."""
+"""Voice profiles, voices catalog, public docs catalog & client self-service usage endpoints."""
+
+from __future__ import annotations
+
+from typing import Any
 
 from fastapi import APIRouter, Depends, Query, Request
 
-from app.auth.admin_auth import verify_bearer_token
+from app.auth.api_key_auth import authenticate_api_key
 from app.pipeline.tts_router import provider_for_model
 
-router = APIRouter(prefix="/api", tags=["catalog"])
+router = APIRouter(tags=["catalog"])
 
-DEFAULT_PROFILES = [
-    {
-        "id": "vozlab-kokoro-gratis",
-        "name": "vozlab-kokoro-gratis",
-        "label": "VozLab Kokoro Local $0 (Whisper + LLM EVA + Kokoro ONNX)",
-        "description": "STT y TTS 100% locales ($0 en voz) con motor Kokoro-82M ONNX, mas limpio que Piper.",
-        "is_audio": True,
-        "cost_tier": "economico",
-        "tts_provider": "kokoro",
-    },
-    {
-        "id": "vozlab-local-gratis",
-        "name": "vozlab-local-gratis",
-        "label": "VozLab Piper Local $0 (Faster-Whisper + LLM EVA + Piper)",
-        "description": "STT y TTS 100% locales en CPU ($0 por audio), usando solo el LLM de texto de EVA.",
-        "is_audio": True,
-        "cost_tier": "economico",
-        "tts_provider": "piper",
-    },
-    {
-        "id": "vozlab-openai-tts",
-        "name": "vozlab-openai-tts",
-        "label": "VozLab OpenAI TTS (Whisper $0 + LLM EVA + gpt-4o-mini-tts)",
-        "description": "Voz natural economica (~$0.015/min) con STT local gratuito y OpenAI TTS streaming.",
-        "is_audio": True,
-        "cost_tier": "economico",
-        "tts_provider": "openai",
-    },
-    {
-        "id": "vozlab-azure-latam",
-        "name": "vozlab-azure-latam",
-        "label": "VozLab Azure Neural LATAM/EC (Whisper $0 + Azure Neural TTS)",
-        "description": "Voces neuronales oficiales de Ecuador, Colombia, Mexico y Espana (~$0.015/min, 500k chars gratis/mes).",
-        "is_audio": True,
-        "cost_tier": "economico",
-        "tts_provider": "azure",
-    },
-    {
-        "id": "vozlab-es-rapido",
-        "name": "vozlab-es-rapido",
-        "label": "VozLab ES Rapido (TTS por defecto de /admin)",
-        "description": "Streaming de baja latencia usando el motor TTS activo por defecto en el panel /admin.",
-        "is_audio": True,
-        "cost_tier": "economico",
-        "tts_provider": "default",
-    },
-    {
-        "id": "vozlab-eleven-flash",
-        "name": "vozlab-eleven-flash",
-        "label": "VozLab ElevenLabs Flash v2.5",
-        "description": "Voz ultra natural ElevenLabs Flash v2.5 en streaming con cerebro de texto.",
-        "is_audio": True,
-        "cost_tier": "economico",
-        "tts_provider": "elevenlabs",
-    },
-    {
-        "id": "vozlab-cartesia",
-        "name": "vozlab-cartesia",
-        "label": "VozLab Cartesia Sonic",
-        "description": "Sintesis Cartesia Sonic de baja latencia compatible con rango amplio de velocidad.",
-        "is_audio": True,
-        "cost_tier": "economico",
-        "tts_provider": "cartesia",
-    },
-]
-
-DEFAULT_VOICES = {
+DEFAULT_VOICES: dict[str, dict[str, Any]] = {
     "kokoro": {
         "speed_min": 0.5,
         "speed_max": 1.5,
@@ -152,33 +90,73 @@ DEFAULT_VOICES = {
 }
 
 
-@router.get("/models")
-async def list_models(
-    _: str = Depends(verify_bearer_token),
-) -> dict:
-    """Return VoiceLab audio model profiles to register/sync in EVA /llm-models."""
+def _profile_to_api_item(p: dict[str, Any]) -> dict[str, Any]:
     return {
-        "ok": True,
-        "provider": "ARIANA_VOZLAB",
-        "models": DEFAULT_PROFILES,
+        "id": p["id"],
+        "name": p["id"],
+        "label": f"{p['display_name']} ({p.get('tier_label') or p['tts_provider']})",
+        "display_name": p["display_name"],
+        "tier_label": p.get("tier_label") or "",
+        "description": p.get("description") or "",
+        "is_audio": True,
+        "cost_tier": "economico",
+        "tts_provider": p["tts_provider"],
+        "default_voice": p.get("default_voice") or "",
+        "speed_min": p.get("speed_min", 0.5),
+        "speed_max": p.get("speed_max", 1.5),
+        "call_price_per_min": p.get("current_call_price_per_min", 0.0),
+        "stt_price_per_min": p.get("current_stt_price_per_min", 0.0),
+        "tts_price_per_1k_chars": p.get("current_tts_price_per_1k_chars", 0.0),
+        "price_version": p.get("current_price_version", 1),
     }
 
 
-@router.get("/voices")
+@router.get("/api/public/catalog")
+async def public_catalog(request: Request) -> dict[str, Any]:
+    """Unauthenticated catalog of active voice profiles & current tariffs for /docs."""
+    profiles = request.app.state.platform_store.list_profiles(only_active=True)
+    return {
+        "ok": True,
+        "provider": "ARIANA_VOZLAB",
+        "profiles": [_profile_to_api_item(p) for p in profiles],
+    }
+
+
+@router.get("/api/models")
+async def list_models(
+    request: Request,
+    api_key: dict[str, Any] = Depends(authenticate_api_key),
+) -> dict[str, Any]:
+    """Return active VoiceLab audio profiles allowed for the caller's API Key."""
+    profiles = request.app.state.platform_store.list_profiles(only_active=True)
+    allowed = [str(p).strip().lower() for p in (api_key.get("allowed_profiles") or ["*"])]
+    filtered = [
+        _profile_to_api_item(p)
+        for p in profiles
+        if "*" in allowed or str(p["id"]).lower() in allowed
+    ]
+    return {
+        "ok": True,
+        "provider": "ARIANA_VOZLAB",
+        "models": filtered,
+    }
+
+
+@router.get("/api/voices")
 async def list_voices(
     request: Request,
     model: str = Query(default="", description="Optional VozLab audio profile model ID"),
-    _: str = Depends(verify_bearer_token),
-) -> dict:
+    _: dict[str, Any] = Depends(authenticate_api_key),
+) -> dict[str, Any]:
     """Return TTS voices and speed bounds for the requested model profile or global default."""
     cfg = request.app.state.config_store.get_all()
     forced_provider = provider_for_model(model)
-    tts_provider = forced_provider or str(cfg.get("tts", {}).get("provider", "elevenlabs")).lower()
-    catalog = DEFAULT_VOICES.get(tts_provider, DEFAULT_VOICES["elevenlabs"])
+    tts_provider = forced_provider or str(cfg.get("tts", {}).get("provider", "kokoro")).lower()
+    catalog = DEFAULT_VOICES.get(tts_provider, DEFAULT_VOICES["kokoro"])
     default_voice = (
-        catalog.get("default_voice", "es_female_warm")
+        catalog.get("default_voice", "ef_dora")
         if forced_provider
-        else cfg.get("tts", {}).get("default_voice", catalog.get("default_voice", "es_female_warm"))
+        else cfg.get("tts", {}).get("default_voice", catalog.get("default_voice", "ef_dora"))
     )
     return {
         "ok": True,
@@ -188,4 +166,20 @@ async def list_voices(
         "speed_min": catalog["speed_min"],
         "speed_max": catalog["speed_max"],
         "voices": catalog["voices"],
+    }
+
+
+@router.get("/v1/me/usage")
+async def my_usage(
+    request: Request,
+    api_key: dict[str, Any] = Depends(authenticate_api_key),
+) -> dict[str, Any]:
+    """Self-service usage & billing statement for the authenticated API Key."""
+    statement = request.app.state.platform_store.billing_statement(api_key_id=api_key["id"])
+    key_summary = statement["keys"][0] if statement["keys"] else api_key
+    return {
+        "ok": True,
+        "api_key": key_summary,
+        "by_profile": statement["by_profile"],
+        "ledger": statement["ledger"],
     }

@@ -1,30 +1,36 @@
-"""WebSocket endpoints: /ws/realtime (gateways) and /ws/web-call (admin simulator / landing)."""
+"""WebSocket endpoints: /ws/realtime (gateways) and /ws/web-call (Voice Playground)."""
 
 from __future__ import annotations
 
 import json
 import time
+from typing import Any
+
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect, status
 from starlette.websockets import WebSocketState
 
-from app.auth.admin_auth import (
-    SESSION_COOKIE_NAME,
-    read_session_username,
-    verify_websocket_bearer,
-)
+from app.auth.admin_auth import SESSION_COOKIE_NAME, read_session_username
+from app.auth.api_key_auth import authenticate_websocket_api_key
 from app.pipeline.runner import VoicePipelineSession
 from app.realtime_ws.protocol import error_event, session_updated_event
 
 router = APIRouter(tags=["realtime-ws"])
 
 
-async def _handle_realtime_ws(websocket: WebSocket, *, is_web_demo: bool) -> None:
+async def _handle_realtime_ws(
+    websocket: WebSocket,
+    *,
+    is_web_demo: bool,
+    api_key: dict[str, Any] | None = None,
+) -> None:
     config_store = websocket.app.state.config_store
     request_store = websocket.app.state.request_store
+    platform_store = websocket.app.state.platform_store
+    client_ip = websocket.client.host if websocket.client else ""
 
     await websocket.accept()
     started_at = time.monotonic()
-    requested_model = websocket.query_params.get("model", "vozlab-es-rapido")
+    requested_model = (websocket.query_params.get("model") or "vozlab-es-rapido").strip() or "vozlab-es-rapido"
 
     async def emit(event: dict) -> None:
         if websocket.client_state != WebSocketState.CONNECTED:
@@ -37,6 +43,10 @@ async def _handle_realtime_ws(websocket: WebSocket, *, is_web_demo: bool) -> Non
     pipeline = VoicePipelineSession(
         config_store=config_store,
         request_store=request_store,
+        platform_store=platform_store,
+        api_key=api_key,
+        is_web_demo=is_web_demo,
+        client_ip=client_ip,
         emit=emit,
         requested_model=requested_model,
     )
@@ -54,7 +64,7 @@ async def _handle_realtime_ws(websocket: WebSocket, *, is_web_demo: bool) -> Non
             if event_type == "session.update":
                 session_cfg = dict(event.get("session") or {})
                 if is_web_demo and not session_cfg.get("tenant"):
-                    session_cfg["tenant"] = "admin_simulator"
+                    session_cfg["tenant"] = "admin_playground"
                 await pipeline.apply_session_update(session_cfg)
                 await emit(session_updated_event(session_cfg))
             elif event_type == "input_audio_buffer.append":
@@ -73,7 +83,10 @@ async def _handle_realtime_ws(websocket: WebSocket, *, is_web_demo: bool) -> Non
             else:
                 await emit(error_event(f"Evento no reconocido: {event_type}", "unsupported_event"))
     except WebSocketDisconnect:
-        elapsed_ms = int((time.monotonic() - started_at) * 1000)
+        pass
+    finally:
+        elapsed_s = max(0.0, time.monotonic() - started_at)
+        elapsed_ms = int(elapsed_s * 1000)
         request_store.record(
             request_type="ws_web_end" if is_web_demo else "ws_session_end",
             status="ok",
@@ -86,37 +99,76 @@ async def _handle_realtime_ws(websocket: WebSocket, *, is_web_demo: bool) -> Non
             total_ms=elapsed_ms,
             summary="Sesion WebSocket finalizada",
         )
-    finally:
+        # Bill realtime call duration cleanly (minimum 1 second for real API key sessions).
+        billable_call = (not is_web_demo) and (api_key is not None)
+        billed_seconds = max(1.0, round(elapsed_s, 2)) if billable_call else round(elapsed_s, 2)
+        platform_store.record_usage(
+            event_type="web_playground_call" if is_web_demo else "realtime_call",
+            status="ok",
+            api_key_id=api_key["id"] if api_key else None,
+            api_key_name=api_key["name"] if api_key else "playground_web",
+            profile_id=requested_model,
+            tts_provider=pipeline.active_tts_provider,
+            voice=pipeline.voice,
+            llm_model=f"{pipeline.llm_provider}:{pipeline.llm_model}",
+            tenant=pipeline.tenant,
+            agent_id=pipeline.agent_id,
+            call_id=pipeline.call_id,
+            duration_seconds=billed_seconds,
+            tts_chars=pipeline.total_tts_chars,
+            total_ms=elapsed_ms,
+            summary=f"Llamada finalizada ({billed_seconds:.1f}s · {pipeline.total_tts_chars} chars TTS)",
+            client_ip=client_ip,
+            billable=billable_call,
+        )
         await pipeline.close()
 
 
 @router.websocket("/ws/realtime")
 async def realtime_websocket(websocket: WebSocket) -> None:
-    """Gateway endpoint compatible with ariana-voice and ariana-asterisk."""
-    config_store = websocket.app.state.config_store
+    """Gateway endpoint compatible with ariana-voice and ariana-asterisk (requires vl_live_... API Key)."""
     request_store = websocket.app.state.request_store
+    platform_store = websocket.app.state.platform_store
+    requested_model = (websocket.query_params.get("model") or "vozlab-es-rapido").strip() or "vozlab-es-rapido"
+    client_ip = websocket.client.host if websocket.client else ""
 
-    if not verify_websocket_bearer(websocket, config_store):
+    api_key, err_reason = authenticate_websocket_api_key(websocket, profile_id=requested_model)
+    if api_key is None:
         request_store.record(
             request_type="ws_realtime",
             status="error",
-            summary="Conexion WebSocket rechazada por token invalido",
-            error="unauthorized",
+            summary="Conexion WebSocket rechazada",
+            error=err_reason or "unauthorized",
         )
-        await websocket.close(code=status.WS_1008_POLICY_VIOLATION, reason="unauthorized")
+        platform_store.record_usage(
+            event_type="realtime_call",
+            status="error",
+            profile_id=requested_model,
+            summary="Conexion WebSocket rechazada",
+            error=err_reason or "unauthorized",
+            client_ip=client_ip,
+            billable=False,
+        )
+        await websocket.close(code=status.WS_1008_POLICY_VIOLATION, reason=(err_reason or "unauthorized")[:120])
         return
 
-    await _handle_realtime_ws(websocket, is_web_demo=False)
+    await _handle_realtime_ws(websocket, is_web_demo=False, api_key=api_key)
 
 
 @router.websocket("/ws/web-call")
 async def web_call_websocket(websocket: WebSocket) -> None:
-    """Browser microphone console endpoint (authenticated via admin cookie or Bearer)."""
+    """Browser Voice Playground endpoint (authenticated via admin cookie or vl_live_... API Key)."""
     config_store = websocket.app.state.config_store
     cookie_user = read_session_username(config_store, websocket.cookies.get(SESSION_COOKIE_NAME))
 
-    if not cookie_user and not verify_websocket_bearer(websocket, config_store):
-        await websocket.close(code=status.WS_1008_POLICY_VIOLATION, reason="unauthorized")
+    if cookie_user:
+        await _handle_realtime_ws(websocket, is_web_demo=True, api_key=None)
         return
 
-    await _handle_realtime_ws(websocket, is_web_demo=True)
+    requested_model = (websocket.query_params.get("model") or "vozlab-es-rapido").strip() or "vozlab-es-rapido"
+    api_key, err_reason = authenticate_websocket_api_key(websocket, profile_id=requested_model)
+    if api_key is None:
+        await websocket.close(code=status.WS_1008_POLICY_VIOLATION, reason=(err_reason or "unauthorized")[:120])
+        return
+
+    await _handle_realtime_ws(websocket, is_web_demo=False, api_key=api_key)

@@ -32,6 +32,7 @@ from app.realtime_ws.protocol import (
     response_done_event,
 )
 from app.storage.config_store import EncryptedConfigStore
+from app.storage.platform_store import VoicePlatformStore
 from app.storage.request_store import RequestLogStore
 
 logger = logging.getLogger("uvicorn.error")
@@ -69,11 +70,21 @@ class VoicePipelineSession:
         request_store: RequestLogStore,
         emit: EmitFn,
         requested_model: str = "vozlab-es-rapido",
+        platform_store: Optional[VoicePlatformStore] = None,
+        api_key: Optional[dict[str, Any]] = None,
+        is_web_demo: bool = False,
+        client_ip: str = "",
     ) -> None:
         self.config_store = config_store
         self.request_store = request_store
+        self.platform_store = platform_store
+        self.api_key = api_key
+        self.is_web_demo = is_web_demo
+        self.client_ip = client_ip
         self.emit = emit
         self.requested_model = requested_model
+        self.total_tts_chars = 0
+        self.active_tts_provider = ""
 
         cfg = config_store.get_all()
         latency_cfg = cfg.get("latency", {})
@@ -379,6 +390,7 @@ class VoicePipelineSession:
 
             cfg = self.config_store.get_all()
             tts_router = StreamingTtsRouter(cfg, requested_model=self.requested_model)
+            self.active_tts_provider = tts_router.active_provider()
             tts_ttfb_ms = 0
             llm_ttft_ms = 0
             spoken_parts: list[str] = []
@@ -489,6 +501,8 @@ class VoicePipelineSession:
 
                 total_ms = max(1, int((time.monotonic() - (self._last_speech_end_at or turn_started)) * 1000))
                 self._last_speech_end_at = None
+                turn_chars = len(final_transcript)
+                self.total_tts_chars += turn_chars
                 self.request_store.record(
                     request_type="voice_turn",
                     status="ok",
@@ -504,6 +518,28 @@ class VoicePipelineSession:
                     total_ms=total_ms,
                     summary=final_transcript[:160] or "Tool call turno ejecutado",
                 )
+                if self.platform_store is not None:
+                    self.platform_store.record_usage(
+                        event_type="voice_turn",
+                        status="ok",
+                        api_key_id=self.api_key["id"] if self.api_key else None,
+                        api_key_name=self.api_key["name"] if self.api_key else ("playground_web" if self.is_web_demo else ""),
+                        profile_id=self.requested_model,
+                        tts_provider=self.active_tts_provider,
+                        voice=self.voice,
+                        llm_model=f"{self.llm_provider}:{self.llm_model}",
+                        tenant=self.tenant,
+                        agent_id=self.agent_id,
+                        call_id=self.call_id,
+                        tts_chars=turn_chars,
+                        stt_ms=self._last_stt_ms,
+                        llm_ms=llm_ttft_ms,
+                        tts_ms=tts_ttfb_ms,
+                        total_ms=total_ms,
+                        summary=final_transcript[:160] or "Tool call turno ejecutado",
+                        client_ip=self.client_ip,
+                        billable=False,
+                    )
                 logger.info(
                     "[vozlab:turn] ok stt_ms=%d llm_ms=%d tts_ms=%d total_ms=%d text=%r",
                     self._last_stt_ms,
@@ -558,6 +594,23 @@ class VoicePipelineSession:
             speed=self.speed,
             error=message,
         )
+        if self.platform_store is not None:
+            self.platform_store.record_usage(
+                event_type="voice_turn",
+                status="error",
+                api_key_id=self.api_key["id"] if self.api_key else None,
+                api_key_name=self.api_key["name"] if self.api_key else ("playground_web" if self.is_web_demo else ""),
+                profile_id=self.requested_model,
+                tts_provider=self.active_tts_provider,
+                voice=self.voice,
+                llm_model=f"{self.llm_provider}:{self.llm_model}",
+                tenant=self.tenant,
+                agent_id=self.agent_id,
+                call_id=self.call_id,
+                error=message,
+                client_ip=self.client_ip,
+                billable=False,
+            )
         await self.emit(error_event(message))
 
     async def close(self) -> None:

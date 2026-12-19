@@ -162,7 +162,7 @@ def test_tts_preview_endpoint_returns_base64_wav(tmp_path: Path) -> None:
         admin_bootstrap_password="secret_password",
     )
     app = create_app(settings)
-    token = app.state.config_store.get_bearer_token()
+    token = app.state.platform_store.create_api_key(name="Test Pipeline Key")["plaintext_key"]
     client = TestClient(app)
 
     fake_wav = pcm16_to_wav(b"\x00\x01" * 240, sample_rate=24000)
@@ -201,7 +201,7 @@ def test_local_mode_zero_cost_config_voices_and_eva_key_forwarding(tmp_path: Pat
             "tts": {"provider": "piper", "model": "piper-es", "default_voice": "es_MX-claude-high"},
         }
     )
-    token = app.state.config_store.get_bearer_token()
+    token = app.state.platform_store.create_api_key(name="Test Pipeline Key")["plaintext_key"]
     client = TestClient(app)
 
     health_res = client.get("/api/health")
@@ -468,7 +468,7 @@ def test_multi_tts_profile_routing_and_voices_endpoint(tmp_path: Path) -> None:
     assert StreamingTtsRouter(cfg, requested_model="vozlab-openai-tts").active_provider() == "openai"
     assert StreamingTtsRouter(cfg, requested_model="vozlab-es-rapido").active_provider() == "piper"
 
-    token = app.state.config_store.get_bearer_token()
+    token = app.state.platform_store.create_api_key(name="Test Pipeline Key")["plaintext_key"]
     client = TestClient(app)
 
     res_kokoro = client.get("/api/voices?model=vozlab-kokoro-gratis", headers={"Authorization": f"Bearer {token}"})
@@ -536,13 +536,13 @@ def test_rest_audio_transcriptions_endpoint_reuses_local_whisper(tmp_path: Path)
     app.state.config_store.update_operational_config(
         {"stt": {"provider": "local", "model": "large-v3-turbo", "language": "es-419"}}
     )
-    token = app.state.config_store.get_bearer_token()
+    token = app.state.platform_store.create_api_key(name="Test Pipeline Key")["plaintext_key"]
     client = TestClient(app)
 
     fake_wav = pcm16_to_wav(b"\x00\x01" * 1600, sample_rate=16000)
     with patch(
-        "app.api.transcriptions.transcribe_audio_bytes_local",
-        new=AsyncMock(return_value=("Hola quiero agendar una cita", 240, "large-v3-turbo")),
+        "app.api.transcriptions.transcribe_audio_bytes_local_with_meta",
+        new=AsyncMock(return_value=("Hola quiero agendar una cita", 240, "large-v3-turbo", 6.0)),
     ):
         res = client.post(
             "/v1/audio/transcriptions",
@@ -557,6 +557,9 @@ def test_rest_audio_transcriptions_endpoint_reuses_local_whisper(tmp_path: Path)
     assert body["provider"] == "local"
     assert body["model"] == "large-v3-turbo"
     assert body["duration_ms"] == 240
+    assert body["duration_seconds"] == 6.0
+    assert body["cost_usd"] > 0
+    assert "X-Ariana-Cost-USD" in res.headers
 
 
 def test_decode_audio_bytes_with_pyav_19() -> None:

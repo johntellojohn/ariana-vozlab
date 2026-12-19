@@ -1,15 +1,22 @@
-"""Admin login, HTML views, configuration API, and request log endpoints."""
+"""Admin console HTML pages, JSON auth, multi-key management, versioned tariffs, billing, logs & Voice Playground."""
 
 from __future__ import annotations
 
+import asyncio
+import base64
+import csv
+import io
+import time
 from pathlib import Path
 from typing import Any
 
-from fastapi import APIRouter, Depends, Form, HTTPException, Request, status
-from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile, status
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, StreamingResponse
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel, Field
 
+from app import __version__
+from app.api.voices import DEFAULT_VOICES
 from app.auth.admin_auth import (
     SESSION_COOKIE_NAME,
     SESSION_MAX_AGE_SECONDS,
@@ -18,12 +25,58 @@ from app.auth.admin_auth import (
     read_session_username,
     require_admin_api,
 )
+from app.pipeline.stt_router import (
+    estimate_audio_duration_seconds,
+    transcribe_audio_bytes_local_with_meta,
+    transcribe_audio_bytes_openai,
+)
+from app.pipeline.tts_router import StreamingTtsRouter
+from app.services.gpu_monitor import read_gpu_stats
 from app.storage.config_store import EncryptedConfigStore
 
 TEMPLATES_DIR = Path(__file__).resolve().parent.parent / "web" / "templates"
 templates = Jinja2Templates(directory=str(TEMPLATES_DIR))
 
 router = APIRouter(tags=["admin"])
+
+
+def _public_base_url(request: Request) -> str:
+    return str(request.base_url).rstrip("/")
+
+
+def _provider_readiness(cfg: dict[str, Any]) -> dict[str, Any]:
+    stt_cfg = cfg.get("stt", {})
+    llm_cfg = cfg.get("llm", {})
+    tts_cfg = cfg.get("tts", {})
+    stt_provider = str(stt_cfg.get("provider", "local")).strip().lower()
+    tts_provider = str(tts_cfg.get("provider", "kokoro")).strip().lower()
+    stt_local = stt_provider in ("local", "faster-whisper", "whisper")
+    tts_local = tts_provider in ("piper", "local", "kokoro")
+    return {
+        "stt_provider": stt_provider,
+        "stt_model": str(stt_cfg.get("model", "large-v3-turbo")),
+        "stt_configured": stt_local or bool(str(stt_cfg.get("api_key", "")).strip()),
+        "llm_provider": str(llm_cfg.get("provider", "openai")),
+        "llm_model": str(llm_cfg.get("model", "gpt-4o-mini")),
+        "openai_configured": bool(str(llm_cfg.get("openai_api_key", "")).strip()),
+        "deepseek_configured": bool(str(llm_cfg.get("deepseek_api_key", "")).strip()),
+        "tts_provider": tts_provider,
+        "tts_default_voice": str(tts_cfg.get("default_voice", "ef_dora")),
+        "tts_local_ready": tts_local,
+        "azure_configured": bool(str(tts_cfg.get("azure_api_key", "")).strip()),
+        "azure_region": str(tts_cfg.get("azure_region", "eastus")),
+        "elevenlabs_configured": bool(str(tts_cfg.get("elevenlabs_api_key", "")).strip()),
+        "cartesia_configured": bool(str(tts_cfg.get("cartesia_api_key", "")).strip()),
+    }
+
+
+# ---------------------- Pydantic Schemas ----------------------
+
+
+class JsonLoginPayload(BaseModel):
+    identifier: str = ""
+    username: str = ""
+    password: str = Field(min_length=1)
 
 
 class AdminConfigUpdatePayload(BaseModel):
@@ -40,43 +93,152 @@ class PasswordUpdatePayload(BaseModel):
     new_password: str = Field(min_length=6, max_length=128)
 
 
+class ProfileMetaUpdatePayload(BaseModel):
+    display_name: str | None = None
+    tier_label: str | None = None
+    description: str | None = None
+    default_voice: str | None = None
+    is_active: bool | None = None
+    sort_order: int | None = None
+
+
+class ProfilePriceUpdatePayload(BaseModel):
+    call_price_per_min: float = Field(ge=0.0)
+    stt_price_per_min: float = Field(ge=0.0)
+    tts_price_per_1k_chars: float = Field(ge=0.0)
+    notes: str = ""
+
+
+class CreateApiKeyPayload(BaseModel):
+    name: str = Field(min_length=1, max_length=120)
+    description: str = ""
+    billing_mode: str = "postpaid"
+    allowed_profiles: list[str] = Field(default_factory=lambda: ["*"])
+    allow_realtime: bool = True
+    allow_stt: bool = True
+    allow_tts: bool = True
+    credit_balance_usd: float = Field(default=0.0, ge=0.0)
+    spending_limit_usd: float | None = None
+    minutes_limit: float | None = None
+
+
+class UpdateApiKeyPayload(BaseModel):
+    name: str | None = None
+    description: str | None = None
+    status: str | None = None
+    billing_mode: str | None = None
+    allowed_profiles: list[str] | None = None
+    allow_realtime: bool | None = None
+    allow_stt: bool | None = None
+    allow_tts: bool | None = None
+    spending_limit_usd: float | None = None
+    minutes_limit: float | None = None
+
+
+class LedgerEntryPayload(BaseModel):
+    entry_type: str = Field(pattern="^(credit_topup|payment|adjustment)$")
+    amount_usd: float
+    notes: str = ""
+
+
+class PlaygroundTtsPayload(BaseModel):
+    text: str = Field(min_length=1, max_length=1500)
+    model: str = "vozlab-kokoro-gratis"
+    voice: str = ""
+    speed: float = Field(default=1.0, ge=0.5, le=1.5)
+
+
+# ---------------------- HTML Page Routes ----------------------
+
+
 @router.get("/", include_in_schema=False)
 async def root_redirect() -> RedirectResponse:
-    return RedirectResponse(url="/admin", status_code=status.HTTP_302_FOUND)
+    return RedirectResponse(url="/app", status_code=status.HTTP_302_FOUND)
 
 
-@router.get("/admin/login", response_class=HTMLResponse)
+@router.get("/admin", include_in_schema=False)
+async def legacy_admin_redirect() -> RedirectResponse:
+    return RedirectResponse(url="/app", status_code=status.HTTP_302_FOUND)
+
+
+@router.get("/admin/login", include_in_schema=False)
+async def legacy_login_redirect() -> RedirectResponse:
+    return RedirectResponse(url="/login", status_code=status.HTTP_302_FOUND)
+
+
+@router.get("/login", response_class=HTMLResponse, include_in_schema=False)
 async def login_page(
     request: Request,
     store: EncryptedConfigStore = Depends(get_store_from_request),
 ) -> HTMLResponse:
     username = read_session_username(store, request.cookies.get(SESSION_COOKIE_NAME))
     if username:
-        return RedirectResponse(url="/admin", status_code=status.HTTP_302_FOUND)  # type: ignore[return-value]
+        return RedirectResponse(url="/app", status_code=status.HTTP_302_FOUND)  # type: ignore[return-value]
     return templates.TemplateResponse(
         request,
         "login.html",
-        {"error": ""},
+        {
+            "error": "",
+            "public_base_url": _public_base_url(request),
+            "version": __version__,
+        },
     )
 
 
-@router.post("/admin/login")
-async def login_submit(
+@router.get("/app", response_class=HTMLResponse, include_in_schema=False)
+async def console_page(
     request: Request,
-    username: str = Form(...),
-    password: str = Form(...),
     store: EncryptedConfigStore = Depends(get_store_from_request),
-):
-    if not store.verify_admin_login(username, password):
-        return templates.TemplateResponse(
-            request,
-            "login.html",
-            {"error": "Usuario o contraseña incorrectos."},
-            status_code=status.HTTP_401_UNAUTHORIZED,
-        )
+) -> HTMLResponse:
+    username = read_session_username(store, request.cookies.get(SESSION_COOKIE_NAME))
+    if not username:
+        return RedirectResponse(url="/login", status_code=status.HTTP_302_FOUND)  # type: ignore[return-value]
+    return templates.TemplateResponse(
+        request,
+        "console.html",
+        {
+            "username": username,
+            "host_port": request.app.state.settings.host_port,
+            "public_base_url": _public_base_url(request),
+            "version": __version__,
+        },
+    )
 
-    session_token = create_session_token(store, username.strip())
-    response = RedirectResponse(url="/admin", status_code=status.HTTP_302_FOUND)
+
+@router.get("/docs", response_class=HTMLResponse, include_in_schema=False)
+async def developer_docs_page(
+    request: Request,
+    store: EncryptedConfigStore = Depends(get_store_from_request),
+) -> HTMLResponse:
+    username = read_session_username(store, request.cookies.get(SESSION_COOKIE_NAME))
+    return templates.TemplateResponse(
+        request,
+        "docs.html",
+        {
+            "is_authenticated": bool(username),
+            "public_base_url": _public_base_url(request),
+            "host_port": request.app.state.settings.host_port,
+            "version": __version__,
+        },
+    )
+
+
+# ---------------------- Auth Endpoints ----------------------
+
+
+@router.post("/api/admin/auth/login")
+async def api_admin_login(
+    payload: JsonLoginPayload,
+    store: EncryptedConfigStore = Depends(get_store_from_request),
+) -> JSONResponse:
+    user = (payload.identifier or payload.username or "").strip()
+    if not user or not store.verify_admin_login(user, payload.password):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Usuario o contraseña incorrectos.",
+        )
+    session_token = create_session_token(store, user)
+    response = JSONResponse({"ok": True, "username": user})
     response.set_cookie(
         key=SESSION_COOKIE_NAME,
         value=session_token,
@@ -87,50 +249,408 @@ async def login_submit(
     return response
 
 
-@router.post("/admin/logout")
-async def logout_submit() -> RedirectResponse:
-    response = RedirectResponse(url="/admin/login", status_code=status.HTTP_302_FOUND)
+@router.post("/api/admin/auth/logout")
+async def api_admin_logout() -> JSONResponse:
+    response = JSONResponse({"ok": True})
     response.delete_cookie(SESSION_COOKIE_NAME)
     return response
 
 
-@router.get("/admin", response_class=HTMLResponse)
-async def admin_dashboard(
+@router.post("/admin/login", include_in_schema=False)
+async def legacy_login_submit(
     request: Request,
+    username: str = Form(...),
+    password: str = Form(...),
     store: EncryptedConfigStore = Depends(get_store_from_request),
 ):
-    username = read_session_username(store, request.cookies.get(SESSION_COOKIE_NAME))
-    if not username:
-        return RedirectResponse(url="/admin/login", status_code=status.HTTP_302_FOUND)
-
-    return templates.TemplateResponse(
-        request,
-        "admin.html",
-        {
-            "username": username,
-            "host_port": request.app.state.settings.host_port,
-        },
+    if not store.verify_admin_login(username, password):
+        return templates.TemplateResponse(
+            request,
+            "login.html",
+            {"error": "Usuario o contraseña incorrectos.", "public_base_url": _public_base_url(request), "version": __version__},
+            status_code=status.HTTP_401_UNAUTHORIZED,
+        )
+    session_token = create_session_token(store, username.strip())
+    response = RedirectResponse(url="/app", status_code=status.HTTP_302_FOUND)
+    response.set_cookie(
+        key=SESSION_COOKIE_NAME,
+        value=session_token,
+        httponly=True,
+        samesite="lax",
+        max_age=SESSION_MAX_AGE_SECONDS,
     )
+    return response
 
 
-@router.get("/admin/api/config")
-async def get_admin_config(
+@router.post("/admin/logout", include_in_schema=False)
+async def legacy_logout_submit() -> RedirectResponse:
+    response = RedirectResponse(url="/login", status_code=status.HTTP_302_FOUND)
+    response.delete_cookie(SESSION_COOKIE_NAME)
+    return response
+
+
+# ---------------------- Dashboard & Telemetry ----------------------
+
+
+@router.get("/api/admin/dashboard")
+async def admin_dashboard_api(
+    request: Request,
+    days: int = Query(default=7, ge=1, le=90),
     _: str = Depends(require_admin_api),
-    store: EncryptedConfigStore = Depends(get_store_from_request),
-) -> dict:
+) -> dict[str, Any]:
+    platform_store = request.app.state.platform_store
+    cfg = request.app.state.config_store.get_all()
+    metrics = platform_store.dashboard_metrics(days=days)
+    gpu = await asyncio.to_thread(read_gpu_stats)
+    profiles = platform_store.list_profiles(only_active=False)
     return {
         "ok": True,
-        "config": store.get_public_safe_config(),
+        "metrics": metrics,
+        "gpu": gpu,
+        "providers": _provider_readiness(cfg),
+        "profiles": profiles,
     }
 
 
-@router.post("/admin/api/config")
+# ---------------------- Voice Profiles & Versioned Tariffs ----------------------
+
+
+@router.get("/api/admin/profiles")
+async def admin_list_profiles(
+    request: Request,
+    _: str = Depends(require_admin_api),
+) -> dict[str, Any]:
+    return {
+        "ok": True,
+        "profiles": request.app.state.platform_store.list_profiles(only_active=False),
+        "voices_catalog": DEFAULT_VOICES,
+    }
+
+
+@router.patch("/api/admin/profiles/{profile_id}")
+async def admin_update_profile(
+    profile_id: str,
+    payload: ProfileMetaUpdatePayload,
+    request: Request,
+    _: str = Depends(require_admin_api),
+) -> dict[str, Any]:
+    updated = request.app.state.platform_store.update_profile_meta(
+        profile_id,
+        payload.model_dump(exclude_none=True),
+    )
+    if not updated:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Perfil de voz no encontrado.")
+    return {"ok": True, "profile": updated}
+
+
+@router.post("/api/admin/profiles/{profile_id}/price")
+async def admin_update_profile_price(
+    profile_id: str,
+    payload: ProfilePriceUpdatePayload,
+    request: Request,
+    admin_user: str = Depends(require_admin_api),
+) -> dict[str, Any]:
+    updated = request.app.state.platform_store.update_profile_pricing(
+        profile_id,
+        call_price_per_min=payload.call_price_per_min,
+        stt_price_per_min=payload.stt_price_per_min,
+        tts_price_per_1k_chars=payload.tts_price_per_1k_chars,
+        notes=payload.notes,
+        created_by=admin_user,
+    )
+    if not updated:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Perfil de voz no encontrado.")
+    return {"ok": True, "profile": updated}
+
+
+@router.get("/api/admin/profiles/{profile_id}/price-history")
+async def admin_profile_price_history(
+    profile_id: str,
+    request: Request,
+    _: str = Depends(require_admin_api),
+) -> dict[str, Any]:
+    history = request.app.state.platform_store.list_price_history(profile_id)
+    return {"ok": True, "profile_id": profile_id, "history": history}
+
+
+# ---------------------- API Keys (Tokens) ----------------------
+
+
+@router.get("/api/admin/keys")
+async def admin_list_keys(
+    request: Request,
+    _: str = Depends(require_admin_api),
+) -> dict[str, Any]:
+    stmt = request.app.state.platform_store.billing_statement()
+    return {"ok": True, "keys": stmt["keys"]}
+
+
+@router.post("/api/admin/keys")
+async def admin_create_key(
+    payload: CreateApiKeyPayload,
+    request: Request,
+    admin_user: str = Depends(require_admin_api),
+) -> dict[str, Any]:
+    created = request.app.state.platform_store.create_api_key(
+        name=payload.name,
+        description=payload.description,
+        billing_mode=payload.billing_mode,
+        allowed_profiles=payload.allowed_profiles,
+        allow_realtime=payload.allow_realtime,
+        allow_stt=payload.allow_stt,
+        allow_tts=payload.allow_tts,
+        credit_balance_usd=payload.credit_balance_usd,
+        spending_limit_usd=payload.spending_limit_usd,
+        minutes_limit=payload.minutes_limit,
+        created_by=admin_user,
+    )
+    return {"ok": True, "key": created}
+
+
+@router.patch("/api/admin/keys/{key_id}")
+async def admin_update_key(
+    key_id: int,
+    payload: UpdateApiKeyPayload,
+    request: Request,
+    _: str = Depends(require_admin_api),
+) -> dict[str, Any]:
+    updates = payload.model_dump(exclude_unset=True)
+    updated = request.app.state.platform_store.update_api_key(key_id, updates)
+    if not updated:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="API Key no encontrada.")
+    return {"ok": True, "key": updated}
+
+
+@router.post("/api/admin/keys/{key_id}/ledger")
+async def admin_add_ledger(
+    key_id: int,
+    payload: LedgerEntryPayload,
+    request: Request,
+    admin_user: str = Depends(require_admin_api),
+) -> dict[str, Any]:
+    updated = request.app.state.platform_store.add_ledger_entry(
+        api_key_id=key_id,
+        entry_type=payload.entry_type,
+        amount_usd=payload.amount_usd,
+        notes=payload.notes,
+        created_by=admin_user,
+    )
+    if not updated:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="API Key no encontrada.")
+    return {"ok": True, "key": updated}
+
+
+# ---------------------- Billing & Audit Logs ----------------------
+
+
+@router.get("/api/admin/billing/statement")
+async def admin_billing_statement(
+    request: Request,
+    api_key_id: int | None = Query(default=None),
+    _: str = Depends(require_admin_api),
+) -> dict[str, Any]:
+    statement = request.app.state.platform_store.billing_statement(api_key_id=api_key_id)
+    return {"ok": True, "statement": statement}
+
+
+@router.get("/api/admin/billing/export.csv")
+async def admin_billing_export_csv(
+    request: Request,
+    api_key_id: int | None = Query(default=None),
+    _: str = Depends(require_admin_api),
+) -> StreamingResponse:
+    logs = request.app.state.platform_store.list_usage_logs(limit=500, api_key_id=api_key_id)
+    buf = io.StringIO()
+    writer = csv.writer(buf)
+    writer.writerow(
+        [
+            "created_at",
+            "request_id",
+            "api_key_name",
+            "event_type",
+            "profile_id",
+            "tts_provider",
+            "voice",
+            "tenant",
+            "duration_seconds",
+            "tts_chars",
+            "stt_ms",
+            "llm_ms",
+            "tts_ms",
+            "total_ms",
+            "unit_price_usd",
+            "cost_usd",
+            "status",
+            "summary",
+        ]
+    )
+    for r in logs:
+        writer.writerow(
+            [
+                r.get("created_at", ""),
+                r.get("request_id", ""),
+                r.get("api_key_name", ""),
+                r.get("event_type", ""),
+                r.get("profile_id", ""),
+                r.get("tts_provider", ""),
+                r.get("voice", ""),
+                r.get("tenant", ""),
+                r.get("duration_seconds", 0),
+                r.get("tts_chars", 0),
+                r.get("stt_ms", 0),
+                r.get("llm_ms", 0),
+                r.get("tts_ms", 0),
+                r.get("total_ms", 0),
+                r.get("unit_price_usd", 0),
+                r.get("cost_usd", 0),
+                r.get("status", ""),
+                r.get("summary", ""),
+            ]
+        )
+    buf.seek(0)
+    return StreamingResponse(
+        iter([buf.getvalue()]),
+        media_type="text/csv",
+        headers={"Content-Disposition": 'attachment; filename="ariana-vozlab-usage.csv"'},
+    )
+
+
+@router.get("/api/admin/logs")
+async def admin_list_logs(
+    request: Request,
+    limit: int = Query(default=120, ge=1, le=500),
+    api_key_id: int | None = Query(default=None),
+    event_type: str = Query(default=""),
+    status_filter: str = Query(default="", alias="status"),
+    tenant: str = Query(default=""),
+    _: str = Depends(require_admin_api),
+) -> dict[str, Any]:
+    logs = request.app.state.platform_store.list_usage_logs(
+        limit=limit,
+        api_key_id=api_key_id,
+        event_type=event_type,
+        status=status_filter,
+        tenant=tenant,
+    )
+    return {"ok": True, "logs": logs}
+
+
+# ---------------------- Voice Playground (Admin Testing, Non-Billable) ----------------------
+
+
+@router.post("/api/admin/playground/tts")
+async def admin_playground_tts(
+    payload: PlaygroundTtsPayload,
+    request: Request,
+    _: str = Depends(require_admin_api),
+) -> dict[str, Any]:
+    cfg = request.app.state.config_store.get_all()
+    router_tts = StreamingTtsRouter(cfg, requested_model=payload.model or None)
+    started = time.monotonic()
+    try:
+        wav_bytes = await router_tts.synthesize_preview_wav(
+            text=payload.text,
+            voice=payload.voice,
+            speed=payload.speed,
+        )
+    except Exception as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=str(exc),
+        ) from exc
+    elapsed_ms = max(1, int((time.monotonic() - started) * 1000))
+    return {
+        "ok": True,
+        "provider": router_tts.active_provider(),
+        "profile": payload.model,
+        "tts_chars": len(payload.text.strip()),
+        "latency_ms": elapsed_ms,
+        "mime_type": "audio/wav",
+        "audio_base64": base64.b64encode(wav_bytes).decode("ascii"),
+    }
+
+
+@router.post("/api/admin/playground/stt")
+async def admin_playground_stt(
+    request: Request,
+    file: UploadFile = File(...),
+    language: str = Form(default="es"),
+    _: str = Depends(require_admin_api),
+) -> dict[str, Any]:
+    audio_bytes = await file.read()
+    if not audio_bytes:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Archivo de audio vacio.")
+    cfg = request.app.state.config_store.get_all()
+    stt_cfg = cfg.get("stt", {})
+    stt_provider = str(stt_cfg.get("provider", "local")).strip().lower()
+    lang_resolved = (language or str(stt_cfg.get("language", "es"))).strip() or "es"
+    try:
+        if stt_provider == "openai":
+            openai_key = str(cfg.get("llm", {}).get("openai_api_key", "")).strip()
+            if not openai_key:
+                raise RuntimeError("Falta OpenAI API Key en Configuracion.")
+            duration_s = await asyncio.to_thread(estimate_audio_duration_seconds, audio_bytes)
+            text, elapsed_ms = await transcribe_audio_bytes_openai(
+                api_key=openai_key,
+                audio_bytes=audio_bytes,
+                filename=file.filename or "playground.webm",
+                language=lang_resolved,
+                model=str(stt_cfg.get("model", "gpt-4o-mini-transcribe")),
+            )
+            used_model = str(stt_cfg.get("model", "gpt-4o-mini-transcribe"))
+        else:
+            whisper_size = str(stt_cfg.get("model", "large-v3-turbo")).strip() or "large-v3-turbo"
+            text, elapsed_ms, used_model, duration_s = await transcribe_audio_bytes_local_with_meta(
+                audio_bytes=audio_bytes,
+                model_size=whisper_size,
+                language=lang_resolved,
+                prompt="",
+            )
+    except Exception as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=f"Error al transcribir: {type(exc).__name__}: {exc}",
+        ) from exc
+
+    return {
+        "ok": True,
+        "text": text,
+        "provider": stt_provider,
+        "model": used_model,
+        "duration_seconds": round(duration_s, 2),
+        "latency_ms": elapsed_ms,
+    }
+
+
+# ---------------------- Server Configuration & Admin Password ----------------------
+
+
+@router.get("/api/admin/config")
+@router.get("/admin/api/config", include_in_schema=False)
+async def get_admin_config(
+    _: str = Depends(require_admin_api),
+    store: EncryptedConfigStore = Depends(get_store_from_request),
+) -> dict[str, Any]:
+    safe = store.get_public_safe_config()
+    # Hide legacy static token since multi-key vl_live_... replaces it completely.
+    if isinstance(safe.get("integration"), dict):
+        safe["integration"].pop("vozlab_api_token", None)
+    return {
+        "ok": True,
+        "config": safe,
+    }
+
+
+@router.post("/api/admin/config")
+@router.post("/admin/api/config", include_in_schema=False)
 async def update_admin_config(
     payload: AdminConfigUpdatePayload,
     _: str = Depends(require_admin_api),
     store: EncryptedConfigStore = Depends(get_store_from_request),
-) -> dict:
+) -> dict[str, Any]:
     updated = store.update_operational_config(payload.model_dump(exclude_none=True))
+    if isinstance(updated.get("integration"), dict):
+        updated["integration"].pop("vozlab_api_token", None)
     return {
         "ok": True,
         "message": "Configuracion guardada y cifrada correctamente.",
@@ -138,19 +658,8 @@ async def update_admin_config(
     }
 
 
-@router.post("/admin/api/token/regenerate")
-async def regenerate_api_token(
-    _: str = Depends(require_admin_api),
-    store: EncryptedConfigStore = Depends(get_store_from_request),
-) -> dict:
-    new_token = store.regenerate_bearer_token()
-    return {
-        "ok": True,
-        "vozlab_api_token": new_token,
-    }
-
-
-@router.post("/admin/api/password")
+@router.post("/api/admin/password")
+@router.post("/admin/api/password", include_in_schema=False)
 async def update_admin_password(
     payload: PasswordUpdatePayload,
     current_username: str = Depends(require_admin_api),
@@ -182,14 +691,14 @@ async def update_admin_password(
     return response
 
 
-@router.get("/admin/api/requests")
-async def get_recent_requests(
+@router.get("/admin/api/requests", include_in_schema=False)
+async def legacy_recent_requests(
     request: Request,
     limit: int = 100,
     tenant: str = "",
     status_filter: str = "",
     _: str = Depends(require_admin_api),
-) -> dict:
+) -> dict[str, Any]:
     log_store = request.app.state.request_store
     return {
         "ok": True,

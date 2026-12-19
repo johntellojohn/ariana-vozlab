@@ -1,0 +1,151 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Ariana VozLab — Documentación API</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <header style="border-bottom:1px solid var(--border); padding:16px 28px; display:flex; align-items:center; justify-content:space-between;">
+    <a href="{{ '/app' if is_authenticated else '/login' }}" class="brand-lockup">
+      <span class="brand-mark">V</span>
+      <span>Ariana VozLab <span class="muted" style="font-weight:400;">API Docs</span></span>
+    </a>
+    <div style="display:flex; gap:10px; align-items:center;">
+      <a href="/swagger" class="btn btn-sm">OpenAPI Swagger</a>
+      {% if is_authenticated %}
+      <a href="/app" class="btn btn-primary btn-sm">Ir a Consola</a>
+      {% else %}
+      <a href="/login" class="btn btn-primary btn-sm">Iniciar sesión</a>
+      {% endif %}
+    </div>
+  </header>
+
+  <main class="docs-shell">
+    <div class="hero-banner" style="margin-bottom:28px;">
+      <div>
+        <h1 style="margin:0 0 8px; font-size:24px;">Documentación oficial — Ariana VozLab API</h1>
+        <p>Plataforma comercial de voz en tiempo real y audio IA: <strong>WebSocket Realtime</strong> (compatible OpenAI Realtime), <strong>Transcripción STT</strong> (Faster-Whisper GPU / OpenAI) y <strong>Síntesis TTS Multi-Motor</strong> (Kokoro, Piper, Azure LATAM, OpenAI, ElevenLabs, Cartesia).</p>
+      </div>
+      <div class="mono" style="text-align:right;">
+        <div class="muted" style="font-size:11px;">BASE URL</div>
+        <div style="color:#34d399; font-weight:700; margin-top:4px;">{{ public_base_url }}</div>
+      </div>
+    </div>
+
+    <section id="auth" style="margin-bottom:32px;">
+      <h2 style="font-size:18px; margin-bottom:8px;">1. Autenticación y Encabezados de Costo</h2>
+      <p class="muted" style="font-size:13.5px; line-height:1.6;">
+        Todos los endpoints de producción requieren una API Key propia <code>vl_live_...</code> generada en la consola <code>/app</code>.
+        Cada respuesta REST incluye encabezados auditables: <code>X-Ariana-Request-Id</code>, <code>X-Ariana-Cost-USD</code> y <code>X-Ariana-Price-Version</code>.
+      </p>
+      <div class="code-block">Authorization: Bearer vl_live_TU_TOKEN_VOZLAB</div>
+    </section>
+
+    <section id="profiles" style="margin-bottom:34px;">
+      <h2 style="font-size:18px; margin-bottom:8px;">2. Catálogo de Perfiles de Voz y Tarifas Vigentes</h2>
+      <p class="muted" style="font-size:13.5px; margin-bottom:14px;">
+        Las tarifas se cobran por <strong>minuto de llamada Realtime</strong>, <strong>minuto de audio transcrito (STT)</strong> o <strong>1,000 caracteres sintetizados (TTS)</strong>.
+        Cada cambio de tarifa crea una versión inmutable: los consumos históricos conservan siempre su tarifa original.
+      </p>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Perfil (Model ID)</th>
+              <th>Nivel / Motor TTS</th>
+              <th>Voz por defecto</th>
+              <th>Llamada / min</th>
+              <th>STT / min</th>
+              <th>TTS / 1k chars</th>
+              <th>Versión</th>
+            </tr>
+          </thead>
+          <tbody id="docsProfilesBody">
+            <tr><td colspan="7" class="muted">Cargando catálogo...</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section id="examples" style="margin-bottom:34px;">
+      <h2 style="font-size:18px; margin-bottom:12px;">3. Ejemplos listos para copiar</h2>
+
+      <h3 style="font-size:14.5px; margin:16px 0 8px;">Transcribir nota de voz o audio (<code>POST /v1/audio/transcriptions</code>)</h3>
+      <div class="code-block"><button class="btn btn-sm copy-btn" onclick="copyCode(this)">Copiar</button>curl -X POST "{{ public_base_url }}/v1/audio/transcriptions" \
+  -H "Authorization: Bearer vl_live_TU_TOKEN" \
+  -F "file=@nota_voz.ogg" \
+  -F "language=es" \
+  -F "model=vozlab-kokoro-gratis"</div>
+
+      <h3 style="font-size:14.5px; margin:18px 0 8px;">Síntesis de voz a WAV (<code>POST /v1/audio/speech</code>)</h3>
+      <div class="code-block"><button class="btn btn-sm copy-btn" onclick="copyCode(this)">Copiar</button>curl -X POST "{{ public_base_url }}/v1/audio/speech" \
+  -H "Authorization: Bearer vl_live_TU_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "model": "vozlab-kokoro-gratis",
+    "voice": "ef_dora",
+    "speed": 1.0,
+    "input": "Hola, tu cita médica quedó confirmada para el lunes a las tres de la tarde."
+  }' --output respuesta.wav</div>
+
+      <h3 style="font-size:14.5px; margin:18px 0 8px;">Llamadas en Tiempo Real (WebSocket <code>/ws/realtime</code>)</h3>
+      <div class="code-block"><button class="btn btn-sm copy-btn" onclick="copyCode(this)">Copiar</button>// Conectar desde ariana-voice, ariana-asterisk o cliente Node/Python
+const ws = new WebSocket(
+  "{{ public_base_url | replace('https://', 'wss://') | replace('http://', 'ws://') }}/ws/realtime?model=vozlab-kokoro-gratis",
+  { headers: { Authorization: "Bearer vl_live_TU_TOKEN" } }
+);</div>
+
+      <h3 style="font-size:14.5px; margin:18px 0 8px;">Consultar tu consumo y saldo (<code>GET /v1/me/usage</code>)</h3>
+      <div class="code-block"><button class="btn btn-sm copy-btn" onclick="copyCode(this)">Copiar</button>curl "{{ public_base_url }}/v1/me/usage" \
+  -H "Authorization: Bearer vl_live_TU_TOKEN"</div>
+    </section>
+
+    <section id="eva">
+      <h2 style="font-size:18px; margin-bottom:8px;">4. Conectar desde EVA (Integración <code>ARIANA_VOZLAB</code>)</h2>
+      <div class="card">
+        <ol style="margin:0; padding-left:20px; line-height:1.8; font-size:13.5px; color:var(--text-muted);">
+          <li>En la consola de <strong>Ariana VozLab</strong> (<code>/app</code>), ve a <strong>API Keys (Tokens)</strong> y crea una clave dedicada para tu instancia o cliente (ej. <code>EVA Producción</code> o <code>Demo Clínica X</code>).</li>
+          <li>En <strong>EVA</strong> → <strong>Integraciones</strong> → <code>Ariana VozLab</code>, actualiza:
+            <div class="code-block" style="margin:8px 0;">URL Base: {{ public_base_url }}
+API Key / Token: vl_live_...</div>
+          </li>
+          <li>En <strong>EVA</strong> → <code>/agentes</code> → <strong>Configuración</strong>, selecciona <strong>Proveedor Audio / Llamadas</strong> = <code>Ariana VozLab</code> y elige el perfil de voz (ej. <code>vozlab-kokoro-gratis</code> o <code>vozlab-azure-latam</code>).</li>
+        </ol>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    function copyCode(btn) {
+      const text = btn.parentElement.innerText.replace(/^Copiar\s*/, '');
+      navigator.clipboard.writeText(text).then(() => {
+        btn.textContent = '¡Copiado!';
+        setTimeout(() => (btn.textContent = 'Copiar'), 1500);
+      });
+    }
+    fetch('/api/public/catalog')
+      .then(r => r.json())
+      .then(data => {
+        const tbody = document.getElementById('docsProfilesBody');
+        const list = data.profiles || [];
+        if (!list.length) {
+          tbody.innerHTML = '<tr><td colspan="7" class="muted">No hay perfiles públicos activos.</td></tr>';
+          return;
+        }
+        tbody.innerHTML = list.map(p => `
+          <tr>
+            <td><strong class="mono">${p.id}</strong><div class="muted" style="font-size:11.5px;">${p.display_name}</div></td>
+            <td><span class="badge badge-violet">${p.tier_label || p.tts_provider}</span></td>
+            <td class="mono">${p.default_voice || '—'}</td>
+            <td class="mono">$${Number(p.call_price_per_min).toFixed(4)}</td>
+            <td class="mono">$${Number(p.stt_price_per_min).toFixed(4)}</td>
+            <td class="mono">$${Number(p.tts_price_per_1k_chars).toFixed(4)}</td>
+            <td><span class="badge badge-green">v${p.price_version}</span></td>
+          </tr>
+        `).join('');
+      });
+  </script>
+</body>
+</html>
