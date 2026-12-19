@@ -379,6 +379,42 @@ async def transcribe_segment_local(
     return await asyncio.to_thread(_transcribe_local_sync, pcm16_16k, model_size, language, models_dir)
 
 
+def decode_audio_bytes_to_float32_16k(audio_bytes: bytes) -> np.ndarray:
+    """Decode any audio container (ogg/opus, webm, mp3, wav, m4a) to 16kHz mono float32 via PyAV."""
+    import av
+
+    resampler = av.AudioResampler(format="s16", layout="mono", rate=16000)
+    chunks: list[np.ndarray] = []
+
+    with av.open(io.BytesIO(audio_bytes), mode="r") as container:
+        audio_stream = next((s for s in container.streams if s.type == "audio"), None)
+        if audio_stream is None:
+            return np.zeros(0, dtype=np.float32)
+
+        for frame in container.decode(audio_stream):
+            resampled_frames = resampler.resample(frame)
+            if not isinstance(resampled_frames, list):
+                resampled_frames = [resampled_frames] if resampled_frames is not None else []
+            for rf in resampled_frames:
+                arr = rf.to_ndarray()
+                if arr.size > 0:
+                    chunks.append(arr.reshape(-1).astype(np.int16, copy=False))
+
+        flushed = resampler.resample(None)
+        if not isinstance(flushed, list):
+            flushed = [flushed] if flushed is not None else []
+        for rf in flushed:
+            arr = rf.to_ndarray()
+            if arr.size > 0:
+                chunks.append(arr.reshape(-1).astype(np.int16, copy=False))
+
+    if not chunks:
+        return np.zeros(0, dtype=np.float32)
+
+    pcm16 = np.concatenate(chunks)
+    return pcm16.astype(np.float32) / 32768.0
+
+
 def _transcribe_audio_bytes_local_sync(
     audio_bytes: bytes,
     model_size: str,
@@ -388,12 +424,15 @@ def _transcribe_audio_bytes_local_sync(
 ) -> tuple[str, int, str]:
     started = time.monotonic()
     resolved_model = normalize_whisper_model(model_size)
+    samples = decode_audio_bytes_to_float32_16k(audio_bytes)
+    if samples.size < 1600:
+        return "", max(1, int((time.monotonic() - started) * 1000)), resolved_model
+
     model = _get_whisper_model(resolved_model, models_dir=models_dir)
     iso_lang = (language or "es").split("-")[0].lower()
     initial_prompt = (prompt or os.environ.get("VOZLAB_WHISPER_PROMPT", DEFAULT_WHISPER_PROMPT)).strip() or None
-    bio = io.BytesIO(audio_bytes)
     segments, _ = model.transcribe(
-        bio,
+        samples,
         language=iso_lang or "es",
         beam_size=2,
         best_of=1,

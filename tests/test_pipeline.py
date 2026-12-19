@@ -557,3 +557,14 @@ def test_rest_audio_transcriptions_endpoint_reuses_local_whisper(tmp_path: Path)
     assert body["provider"] == "local"
     assert body["model"] == "large-v3-turbo"
     assert body["duration_ms"] == 240
+
+
+def test_decode_audio_bytes_with_pyav_19() -> None:
+    from app.pipeline.stt_router import decode_audio_bytes_to_float32_16k
+
+    tone = (np.sin(np.linspace(0, 6.28 * 20, 4800)) * 12000).astype(np.int16)
+    wav_bytes = pcm16_to_wav(tone.tobytes(), sample_rate=24000)
+    samples = decode_audio_bytes_to_float32_16k(wav_bytes)
+    assert samples.dtype == np.float32
+    # 4800 samples @ 24kHz -> ~3200 samples @ 16kHz
+    assert 3000 <= samples.size <= 3400
