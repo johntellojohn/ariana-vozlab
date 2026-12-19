@@ -10,6 +10,10 @@ import numpy as np
 
 _SENTENCE_SPLIT_RE = re.compile(r"(?<=[.!?\n:;])\s+")
 _MARKDOWN_LINK_RE = re.compile(r"\[([^\]]+)\]\((?:https?://|mailto:|tel:)[^)]+\)")
+_RAW_URL_RE = re.compile(r"https?://\S+", re.IGNORECASE)
+_THINK_TAG_RE = re.compile(r"<(?:think|tool_call|function_call)>[\s\S]*?</(?:think|tool_call|function_call)>", re.IGNORECASE)
+_SOURCE_MAPPING_RE = re.compile(r"(?:sourceMapping|toolbench)\s*:\s*\{[^{}]*\}\s*,?\s*", re.IGNORECASE)
+_INLINE_TOOL_JSON_RE = re.compile(r'\{\s*"(?:toolbench|name|arguments|function|call_id)[^}]*\}\s*,?\s*', re.IGNORECASE)
 _HEADING_PREFIX_RE = re.compile(r"^\s*#{1,6}\s+", re.MULTILINE)
 _BULLET_PREFIX_RE = re.compile(r"^\s*[-•*+]\s+", re.MULTILINE)
 _TRAILING_DASH_RE = re.compile(r"\s+-\s*$", re.MULTILINE)
@@ -17,12 +21,16 @@ _EMPHASIS_UNDERSCORE_RE = re.compile(r"(?<!\w)_([^_]+)_(?!\w)")
 
 
 def clean_text_for_tts(text: str) -> str:
-    """Strip Markdown/formatting symbols so TTS reads natural spoken prose."""
+    """Strip Markdown, URLs, and leaked LLM tool artifacts so TTS reads natural spoken prose."""
     cleaned = (text or "").replace("\r\n", "\n").replace("\r", "\n")
     if not cleaned.strip():
         return ""
 
+    cleaned = _THINK_TAG_RE.sub(" ", cleaned)
+    cleaned = _SOURCE_MAPPING_RE.sub(" ", cleaned)
+    cleaned = _INLINE_TOOL_JSON_RE.sub(" ", cleaned)
     cleaned = _MARKDOWN_LINK_RE.sub(r"\1", cleaned)
+    cleaned = _RAW_URL_RE.sub("", cleaned)
     cleaned = _HEADING_PREFIX_RE.sub("", cleaned)
     cleaned = _BULLET_PREFIX_RE.sub("", cleaned)
     cleaned = _TRAILING_DASH_RE.sub("", cleaned)

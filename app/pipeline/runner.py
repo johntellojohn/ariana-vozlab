@@ -102,6 +102,7 @@ class VoicePipelineSession:
         )
         self.stt_live: Optional[DeepgramLiveStt] = None
         self.history: list[dict[str, Any]] = []
+        self._tool_call_names: dict[str, str] = {}
         self._active_response_task: Optional[asyncio.Task[None]] = None
         self._stt_queue: asyncio.Queue[Optional[bytes]] = asyncio.Queue()
         self._stt_worker_task: Optional[asyncio.Task[None]] = None
@@ -338,14 +339,16 @@ class VoicePipelineSession:
     async def add_tool_output(self, item: dict[str, Any]) -> None:
         call_id = str(item.get("call_id") or "")
         output = str(item.get("output") or "")
+        tool_name = str(item.get("name") or self._tool_call_names.get(call_id) or "").strip()
         if call_id:
-            self.history.append(
-                {
-                    "role": "tool",
-                    "tool_call_id": call_id,
-                    "content": output,
-                }
-            )
+            tool_msg: dict[str, Any] = {
+                "role": "tool",
+                "tool_call_id": call_id,
+                "content": output,
+            }
+            if tool_name:
+                tool_msg["name"] = tool_name
+            self.history.append(tool_msg)
 
     def start_response_task(self, override_instructions: str = "") -> None:
         if self._active_response_task and not self._active_response_task.done():
@@ -375,7 +378,7 @@ class VoicePipelineSession:
             await self.emit(response_created_event(response_id))
 
             cfg = self.config_store.get_all()
-            tts_router = StreamingTtsRouter(cfg)
+            tts_router = StreamingTtsRouter(cfg, requested_model=self.requested_model)
             tts_ttfb_ms = 0
             llm_ttft_ms = 0
             spoken_parts: list[str] = []
@@ -451,10 +454,12 @@ class VoicePipelineSession:
                         await worker_task
 
                     if llm_res.tool_calls:
+                        for tc in llm_res.tool_calls:
+                            self._tool_call_names[tc.call_id] = tc.name
                         self.history.append(
                             {
                                 "role": "assistant",
-                                "content": llm_res.text or None,
+                                "content": clean_text_for_tts(llm_res.text) or None,
                                 "tool_calls": [
                                     {
                                         "id": tc.call_id,

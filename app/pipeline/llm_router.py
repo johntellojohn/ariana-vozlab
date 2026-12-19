@@ -106,6 +106,7 @@ class StreamingLlmRouter:
         messages: list[dict[str, Any]],
         tools: list[dict[str, Any]] | None = None,
         temperature: float = 0.4,
+        max_tokens: int | None = 320,
         on_text_delta: Optional[Callable[[str], Awaitable[None]]] = None,
     ) -> LlmStreamResult:
         started = time.monotonic()
@@ -119,6 +120,8 @@ class StreamingLlmRouter:
             "stream": True,
             "stream_options": {"include_usage": True},
         }
+        if max_tokens is not None and max_tokens > 0:
+            kwargs["max_tokens"] = int(max_tokens)
         if chat_tools:
             kwargs["tools"] = chat_tools
             kwargs["tool_choice"] = "auto"

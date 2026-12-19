@@ -24,6 +24,7 @@ SECRET_PATHS: tuple[tuple[str, ...], ...] = (
     ("llm", "deepseek_api_key"),
     ("tts", "elevenlabs_api_key"),
     ("tts", "cartesia_api_key"),
+    ("tts", "azure_api_key"),
 )
 
 
@@ -125,6 +126,8 @@ class EncryptedConfigStore:
                 "default_voice": "es_female_warm",
                 "elevenlabs_api_key": "",
                 "cartesia_api_key": "",
+                "azure_api_key": "",
+                "azure_region": "eastus",
             },
             "latency": {
                 "vad_threshold": 0.50,

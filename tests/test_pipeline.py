@@ -414,3 +414,98 @@ def test_clean_text_for_tts_and_pipeline_strips_markdown_asterisks(tmp_path: Pat
     assert "*" not in spoken_inputs[0]
     assert "Miércoles 16 a las 13:00." == spoken_inputs[0]
     assert "PROHIBIDO usar Markdown" in captured_system_prompts[0]
+
+
+def test_clean_text_for_tts_strips_toolbench_and_urls() -> None:
+    from app.pipeline.audio_utils import clean_text_for_tts
+
+    dirty = (
+        'sourceMapping: {"toolbench.log_tool_invocation_args": true, "toolbench.log_tool_response": true}, '
+        'Perfecto, revisa el enlace https://pagoplux.com/pay/abc123 y **confirma** tu cita.'
+    )
+    cleaned = clean_text_for_tts(dirty)
+    assert "sourceMapping" not in cleaned
+    assert "toolbench" not in cleaned
+    assert "https://" not in cleaned
+    assert cleaned == "Perfecto, revisa el enlace y confirma tu cita."
+
+
+def test_multi_tts_profile_routing_and_voices_endpoint(tmp_path: Path) -> None:
+    from app.pipeline.tts_router import StreamingTtsRouter, provider_for_model, resolve_voice_id
+
+    assert provider_for_model("vozlab-kokoro-gratis") == "kokoro"
+    assert provider_for_model("vozlab-local-gratis") == "piper"
+    assert provider_for_model("vozlab-azure-latam") == "azure"
+    assert provider_for_model("vozlab-openai-tts") == "openai"
+    assert provider_for_model("vozlab-es-rapido") is None
+
+    assert resolve_voice_id("kokoro", "es_female_warm") == "ef_dora"
+    assert resolve_voice_id("azure", "es_female_warm") == "es-EC-AndreaNeural"
+    assert resolve_voice_id("azure", "es-CO-SalomeNeural") == "es-CO-SalomeNeural"
+
+    settings = Settings(
+        app_env="test",
+        data_dir=tmp_path,
+        admin_bootstrap_user="admin",
+        admin_bootstrap_password="secret_password",
+    )
+    app = create_app(settings)
+    app.state.config_store.update_operational_config(
+        {
+            "tts": {
+                "provider": "piper",
+                "model": "piper-es",
+                "default_voice": "es_MX-claude-high",
+                "azure_api_key": "az-secret-key",
+                "azure_region": "eastus",
+            },
+            "llm": {"provider": "openai", "openai_api_key": "sk-test-key"},
+        }
+    )
+    cfg = app.state.config_store.get_all()
+    assert StreamingTtsRouter(cfg, requested_model="vozlab-kokoro-gratis").active_provider() == "kokoro"
+    assert StreamingTtsRouter(cfg, requested_model="vozlab-azure-latam").active_provider() == "azure"
+    assert StreamingTtsRouter(cfg, requested_model="vozlab-openai-tts").active_provider() == "openai"
+    assert StreamingTtsRouter(cfg, requested_model="vozlab-es-rapido").active_provider() == "piper"
+
+    token = app.state.config_store.get_bearer_token()
+    client = TestClient(app)
+
+    res_kokoro = client.get("/api/voices?model=vozlab-kokoro-gratis", headers={"Authorization": f"Bearer {token}"})
+    assert res_kokoro.status_code == 200
+    assert res_kokoro.json()["tts_provider"] == "kokoro"
+    assert any(v["id"] == "ef_dora" for v in res_kokoro.json()["voices"])
+
+    res_azure = client.get("/api/voices?model=vozlab-azure-latam", headers={"Authorization": f"Bearer {token}"})
+    assert res_azure.status_code == 200
+    assert res_azure.json()["tts_provider"] == "azure"
+    assert any(v["id"] == "es-EC-AndreaNeural" for v in res_azure.json()["voices"])
+
+
+def test_pipeline_tool_output_preserves_tool_name(tmp_path: Path) -> None:
+    settings = Settings(
+        app_env="test",
+        data_dir=tmp_path,
+        admin_bootstrap_user="admin",
+        admin_bootstrap_password="secret_password",
+    )
+    config_store = EncryptedConfigStore(settings)
+    request_store = RequestLogStore(tmp_path)
+
+    async def emit(_evt: dict[str, Any]) -> None:
+        return None
+
+    async def scenario() -> None:
+        session = VoicePipelineSession(
+            config_store=config_store,
+            request_store=request_store,
+            emit=emit,
+        )
+        session._tool_call_names["call_123"] = "consultar_paciente_identificacion"
+        await session.add_tool_output({"call_id": "call_123", "output": '{"found":true}'})
+        assert session.history[-1]["role"] == "tool"
+        assert session.history[-1]["tool_call_id"] == "call_123"
+        assert session.history[-1]["name"] == "consultar_paciente_identificacion"
+        await session.close()
+
+    asyncio.run(scenario())

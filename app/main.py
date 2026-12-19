@@ -35,13 +35,14 @@ async def _warmup_models_background(config_store: EncryptedConfigStore) -> None:
             logger.info("[vozlab:warmup] Faster-Whisper '%s' cargado en RAM", model_size)
         except Exception as exc:
             logger.warning("[vozlab:warmup] No se pudo pre-cargar Whisper: %s", exc)
-    if str(tts_cfg.get("provider", "")).lower() in ("piper", "local"):
+    tts_provider = str(tts_cfg.get("provider", "")).lower()
+    if tts_provider in ("piper", "local", "kokoro"):
         try:
-            voice = str(tts_cfg.get("default_voice", "es_MX-claude-high"))
-            await asyncio.to_thread(warmup_local_tts, voice)
-            logger.info("[vozlab:warmup] Piper voz '%s' cargada en RAM", voice)
+            voice = str(tts_cfg.get("default_voice", "ef_dora" if tts_provider == "kokoro" else "es_MX-claude-high"))
+            await asyncio.to_thread(warmup_local_tts, voice, tts_provider)
+            logger.info("[vozlab:warmup] TTS local '%s' (%s) cargado en RAM", tts_provider, voice)
         except Exception as exc:
-            logger.warning("[vozlab:warmup] No se pudo pre-cargar Piper: %s", exc)
+            logger.warning("[vozlab:warmup] No se pudo pre-cargar TTS local (%s): %s", tts_provider, exc)
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:

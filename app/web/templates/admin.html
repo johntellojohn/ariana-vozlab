@@ -173,19 +173,25 @@
                     <h4>TTS (Texto a Voz Streaming) <span id="tts_badge" class="status-dot"></span></h4>
                     <label>Proveedor TTS</label>
                     <select id="tts_provider" onchange="onTtsProviderChange()">
+                        <option value="kokoro">Kokoro-82M ONNX Local ($0)</option>
+                        <option value="piper">Piper TTS Local ($0 CPU)</option>
+                        <option value="azure">Azure Neural TTS (Ecuador / LATAM)</option>
+                        <option value="openai">OpenAI TTS (gpt-4o-mini-tts)</option>
                         <option value="elevenlabs">ElevenLabs Flash v2.5 (Cloud)</option>
                         <option value="cartesia">Cartesia Sonic (Cloud)</option>
-                        <option value="piper">Piper TTS Local ($0 CPU)</option>
-                        <option value="openai">OpenAI TTS (gpt-4o-mini-tts)</option>
                     </select>
                     <label>Modelo TTS</label>
-                    <input id="tts_model" type="text" placeholder="eleven_flash_v2_5 (o piper-es)">
+                    <input id="tts_model" type="text" placeholder="kokoro-v1.0 / piper-es / azure-neural / gpt-4o-mini-tts">
                     <label>Voz por defecto</label>
-                    <input id="tts_default_voice" type="text" placeholder="es_MX-claude-high / es_female_warm">
+                    <input id="tts_default_voice" type="text" placeholder="ef_dora / es-EC-AndreaNeural / coral / es_MX-claude-high">
+                    <label>Azure Speech API Key (dejar vacio para conservar)</label>
+                    <input id="azure_api_key" type="password" placeholder="Clave Azure Cognitive Services Speech">
+                    <label>Azure Region (ej: eastus, brazilsouth)</label>
+                    <input id="azure_region" type="text" placeholder="eastus">
                     <label>ElevenLabs API Key (dejar vacio para conservar)</label>
-                    <input id="elevenlabs_api_key" type="password" placeholder="Nueva API Key (no requerida en Piper Local)">
+                    <input id="elevenlabs_api_key" type="password" placeholder="Nueva API Key (opcional)">
                     <label>Cartesia API Key (dejar vacio para conservar)</label>
-                    <input id="cartesia_api_key" type="password" placeholder="Nueva API Key (no requerida en Piper Local)">
+                    <input id="cartesia_api_key" type="password" placeholder="Nueva API Key (opcional)">
                 </div>
             </div>
             <div style="margin-top:16px;">
@@ -496,14 +502,19 @@
             document.getElementById('llm_badge').className = 'status-dot ' + (llmOk ? 'ok' : 'warn');
 
             const ttsProv = c.tts?.provider || 'elevenlabs';
-            const resolvedVoice = c.tts?.default_voice || (ttsProv === 'piper' ? 'es_MX-claude-high' : 'es_female_warm');
+            const resolvedVoice = c.tts?.default_voice || (ttsProv === 'kokoro' ? 'ef_dora' : (ttsProv === 'azure' ? 'es-EC-AndreaNeural' : (ttsProv === 'piper' ? 'es_MX-claude-high' : 'es_female_warm')));
             document.getElementById('tts_provider').value = ttsProv;
-            document.getElementById('tts_model').value = c.tts?.model || (ttsProv === 'piper' ? 'piper-es' : 'eleven_flash_v2_5');
+            document.getElementById('tts_model').value = c.tts?.model || (ttsProv === 'kokoro' ? 'kokoro-v1.0' : (ttsProv === 'piper' ? 'piper-es' : 'eleven_flash_v2_5'));
             document.getElementById('tts_default_voice').value = resolvedVoice;
+            document.getElementById('azure_region').value = c.tts?.azure_region || 'eastus';
             document.getElementById('sim_voice').value = resolvedVoice;
-            const ttsLocal = ttsProv === 'piper' || ttsProv === 'local';
-            const ttsOk = ttsLocal || c.tts?.elevenlabs_api_key_configured || c.tts?.cartesia_api_key_configured || (ttsProv === 'openai' && c.llm?.openai_api_key_configured);
-            document.getElementById('tts_badge').textContent = ttsLocal ? 'Local ($0 CPU)' : (ttsOk ? 'Configurada' : 'Sin clave');
+            const ttsLocal = ttsProv === 'piper' || ttsProv === 'local' || ttsProv === 'kokoro';
+            const ttsOk = ttsLocal
+                || (ttsProv === 'azure' && c.tts?.azure_api_key_configured)
+                || (ttsProv === 'elevenlabs' && c.tts?.elevenlabs_api_key_configured)
+                || (ttsProv === 'cartesia' && c.tts?.cartesia_api_key_configured)
+                || (ttsProv === 'openai' && c.llm?.openai_api_key_configured);
+            document.getElementById('tts_badge').textContent = ttsLocal ? 'Local ($0)' : (ttsOk ? 'Configurada' : 'Sin clave');
             document.getElementById('tts_badge').className = 'status-dot ' + (ttsOk ? 'ok' : 'warn');
         }
 
@@ -527,19 +538,28 @@
             const p = document.getElementById('tts_provider').value;
             const m = document.getElementById('tts_model');
             const v = document.getElementById('tts_default_voice');
-            if (p === 'piper') {
+            if (p === 'kokoro') {
+                m.value = 'kokoro-v1.0';
+                if (!v.value || (!v.value.startsWith('ef_') && !v.value.startsWith('em_'))) v.value = 'ef_dora';
+                document.getElementById('sim_voice').value = v.value;
+            } else if (p === 'piper') {
                 m.value = 'piper-es';
                 if (!v.value || !v.value.startsWith('es_')) v.value = 'es_MX-claude-high';
                 document.getElementById('sim_voice').value = v.value;
+            } else if (p === 'azure') {
+                m.value = 'azure-neural';
+                if (!v.value || !v.value.endsWith('Neural')) v.value = 'es-EC-AndreaNeural';
+                document.getElementById('sim_voice').value = v.value;
             } else if (p === 'elevenlabs') {
-                if (m.value === 'piper-es' || m.value === 'gpt-4o-mini-tts' || !m.value) m.value = 'eleven_flash_v2_5';
-                if (!v.value || v.value.includes('-high') || v.value.includes('-medium')) v.value = 'es_female_warm';
+                if (m.value === 'piper-es' || m.value === 'kokoro-v1.0' || m.value === 'azure-neural' || m.value === 'gpt-4o-mini-tts' || !m.value) m.value = 'eleven_flash_v2_5';
+                if (!v.value || v.value.includes('-high') || v.value.includes('-medium') || v.value.endsWith('Neural') || v.value.startsWith('ef_') || v.value.startsWith('em_')) v.value = 'es_female_warm';
             } else if (p === 'cartesia') {
                 m.value = 'sonic-2';
                 v.value = 'cartesia_es_female';
             } else if (p === 'openai') {
                 m.value = 'gpt-4o-mini-tts';
-                v.value = 'nova';
+                v.value = 'coral';
+                document.getElementById('sim_voice').value = v.value;
             }
         }
 
@@ -571,6 +591,8 @@
                     provider: document.getElementById('tts_provider').value,
                     model: document.getElementById('tts_model').value.trim(),
                     default_voice: document.getElementById('tts_default_voice').value.trim(),
+                    azure_api_key: document.getElementById('azure_api_key').value.trim(),
+                    azure_region: document.getElementById('azure_region').value.trim() || 'eastus',
                     elevenlabs_api_key: document.getElementById('elevenlabs_api_key').value.trim(),
                     cartesia_api_key: document.getElementById('cartesia_api_key').value.trim(),
                 }
@@ -582,7 +604,7 @@
             });
             const data = await res.json();
             if (data.ok) {
-                ['stt_api_key', 'openai_api_key', 'deepseek_api_key', 'elevenlabs_api_key', 'cartesia_api_key'].forEach(id => {
+                ['stt_api_key', 'openai_api_key', 'deepseek_api_key', 'azure_api_key', 'elevenlabs_api_key', 'cartesia_api_key'].forEach(id => {
                     document.getElementById(id).value = '';
                 });
                 toast('Configuracion guardada y cifrada.');

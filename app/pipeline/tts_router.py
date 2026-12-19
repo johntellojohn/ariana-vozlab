@@ -1,4 +1,4 @@
-"""Streaming Text-to-Speech router (ElevenLabs, Cartesia, OpenAI TTS, Local Piper)."""
+"""Streaming Text-to-Speech router (Kokoro ONNX, Piper, Azure Neural, OpenAI TTS, ElevenLabs, Cartesia)."""
 
 from __future__ import annotations
 
@@ -9,8 +9,10 @@ import os
 import threading
 from pathlib import Path
 from typing import Any, AsyncIterator
+from xml.sax.saxutils import escape as xml_escape
 
 import httpx
+import numpy as np
 import websockets
 from openai import AsyncOpenAI
 
@@ -18,6 +20,21 @@ from app.pipeline.audio_utils import pcm16_to_wav, resample_pcm16
 
 _PIPER_CACHE: dict[str, Any] = {}
 _PIPER_LOCK = threading.Lock()
+_KOKORO_INSTANCE: Any = None
+_KOKORO_LOCK = threading.Lock()
+
+KOKORO_RELEASE_BASE = "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0"
+KOKORO_MODEL_FILE = "kokoro-v1.0.onnx"
+KOKORO_VOICES_FILE = "voices-v1.0.bin"
+
+MODEL_TTS_PROVIDER_MAP: dict[str, str] = {
+    "vozlab-kokoro-gratis": "kokoro",
+    "vozlab-local-gratis": "piper",
+    "vozlab-openai-tts": "openai",
+    "vozlab-azure-latam": "azure",
+    "vozlab-eleven-flash": "elevenlabs",
+    "vozlab-cartesia": "cartesia",
+}
 
 ELEVENLABS_VOICE_ALIASES = {
     "es_female_warm": "EXAVITQu4vr4xnSDxMaL",
@@ -50,10 +67,45 @@ PIPER_VOICE_ALIASES = {
     "nova": "es_MX-claude-high",
 }
 
+KOKORO_VOICE_ALIASES = {
+    "ef_dora": "ef_dora",
+    "em_alex": "em_alex",
+    "em_santa": "em_santa",
+    "kokoro_es_female": "ef_dora",
+    "kokoro_es_male": "em_alex",
+    "es_female_warm": "ef_dora",
+    "es_female_pro": "ef_dora",
+    "es_male_neutral": "em_alex",
+    "marin": "ef_dora",
+    "nova": "ef_dora",
+}
+
+AZURE_VOICE_ALIASES = {
+    "es-EC-AndreaNeural": "es-EC-AndreaNeural",
+    "es-EC-LuisNeural": "es-EC-LuisNeural",
+    "es-CO-SalomeNeural": "es-CO-SalomeNeural",
+    "es-MX-DaliaNeural": "es-MX-DaliaNeural",
+    "es-ES-ElviraNeural": "es-ES-ElviraNeural",
+    "es-ES-AlvaroNeural": "es-ES-AlvaroNeural",
+    "es_female_warm": "es-EC-AndreaNeural",
+    "es_female_pro": "es-CO-SalomeNeural",
+    "es_male_neutral": "es-EC-LuisNeural",
+    "marin": "es-EC-AndreaNeural",
+    "nova": "es-EC-AndreaNeural",
+}
+
 OPENAI_TTS_VOICES = {
     "alloy", "ash", "ballad", "coral", "echo", "fable",
     "nova", "onyx", "sage", "shimmer", "verse", "cedar",
 }
+
+
+def provider_for_model(requested_model: str | None) -> str | None:
+    """Resolve an explicit TTS provider override from the requested VozLab model profile."""
+    clean = (requested_model or "").strip().lower()
+    if not clean:
+        return None
+    return MODEL_TTS_PROVIDER_MAP.get(clean)
 
 
 def resolve_voice_id(provider: str, requested_voice: str, fallback: str = "") -> str:
@@ -69,9 +121,21 @@ def resolve_voice_id(provider: str, requested_voice: str, fallback: str = "") ->
         if candidate.startswith("es_"):
             return candidate
         return "es_MX-claude-high"
+    if p == "kokoro":
+        if candidate in KOKORO_VOICE_ALIASES:
+            return KOKORO_VOICE_ALIASES[candidate]
+        if candidate.startswith(("ef_", "em_", "af_", "am_")):
+            return candidate
+        return "ef_dora"
+    if p == "azure":
+        if candidate in AZURE_VOICE_ALIASES:
+            return AZURE_VOICE_ALIASES[candidate]
+        if candidate.endswith("Neural") and "-" in candidate:
+            return candidate
+        return "es-EC-AndreaNeural"
     if candidate in OPENAI_TTS_VOICES:
         return candidate
-    return "nova"
+    return "coral"
 
 
 def clamp_speed(provider: str, speed: float | None) -> float:
@@ -82,14 +146,37 @@ def clamp_speed(provider: str, speed: float | None) -> float:
     return max(0.5, min(1.5, val))
 
 
-def _piper_models_dir() -> Path:
-    env_dir = Path(os.environ.get("VOZLAB_MODELS_DIR", "/app/models")) / "piper"
-    if env_dir.parent.exists():
-        env_dir.mkdir(parents=True, exist_ok=True)
+def _models_root_dir() -> Path:
+    env_dir = Path(os.environ.get("VOZLAB_MODELS_DIR", "/app/models"))
+    if env_dir.exists():
         return env_dir
-    fallback = Path("./data/models/piper")
+    fallback = Path("./data/models")
     fallback.mkdir(parents=True, exist_ok=True)
     return fallback
+
+
+def _piper_models_dir() -> Path:
+    target = _models_root_dir() / "piper"
+    target.mkdir(parents=True, exist_ok=True)
+    return target
+
+
+def _kokoro_models_dir() -> Path:
+    target = _models_root_dir() / "kokoro"
+    target.mkdir(parents=True, exist_ok=True)
+    return target
+
+
+def _download_file_atomic(url: str, destination: Path) -> None:
+    tmp_path = destination.with_suffix(destination.suffix + ".part")
+    with httpx.Client(follow_redirects=True, timeout=httpx.Timeout(300.0, connect=20.0)) as client:
+        with client.stream("GET", url) as response:
+            response.raise_for_status()
+            with tmp_path.open("wb") as handle:
+                for chunk in response.iter_bytes(chunk_size=1024 * 256):
+                    if chunk:
+                        handle.write(chunk)
+    os.replace(tmp_path, destination)
 
 
 def _get_piper_voice(voice_name: str) -> Any:
@@ -111,8 +198,39 @@ def _get_piper_voice(voice_name: str) -> Any:
         return voice
 
 
-def warmup_local_tts(voice_name: str = "es_MX-claude-high") -> None:
-    """Preload Piper voice model into memory."""
+def _get_kokoro_engine() -> Any:
+    global _KOKORO_INSTANCE
+    with _KOKORO_LOCK:
+        if _KOKORO_INSTANCE is not None:
+            return _KOKORO_INSTANCE
+
+        try:
+            from kokoro_onnx import Kokoro
+        except ImportError as exc:
+            raise RuntimeError(
+                "kokoro-onnx no esta instalado en el entorno Python de ariana-vozlab. "
+                "Instala con: pip install kokoro-onnx"
+            ) from exc
+
+        models_dir = _kokoro_models_dir()
+        model_path = models_dir / KOKORO_MODEL_FILE
+        voices_path = models_dir / KOKORO_VOICES_FILE
+
+        if not model_path.exists():
+            _download_file_atomic(f"{KOKORO_RELEASE_BASE}/{KOKORO_MODEL_FILE}", model_path)
+        if not voices_path.exists():
+            _download_file_atomic(f"{KOKORO_RELEASE_BASE}/{KOKORO_VOICES_FILE}", voices_path)
+
+        _KOKORO_INSTANCE = Kokoro(str(model_path), str(voices_path))
+        return _KOKORO_INSTANCE
+
+
+def warmup_local_tts(voice_name: str = "es_MX-claude-high", provider: str = "piper") -> None:
+    """Preload local TTS voice engine (Piper or Kokoro) into memory."""
+    p = (provider or "piper").strip().lower()
+    if p == "kokoro":
+        _get_kokoro_engine()
+        return
     resolved = resolve_voice_id("piper", voice_name, "es_MX-claude-high")
     _get_piper_voice(resolved)
 
@@ -138,20 +256,30 @@ def _synthesize_piper_pcm24_chunks(text: str, voice_name: str, speed: float) -> 
 class StreamingTtsRouter:
     """Synthesizes phrases directly into 24kHz mono PCM16 chunks."""
 
-    def __init__(self, config: dict) -> None:
+    def __init__(self, config: dict, *, requested_model: str | None = None) -> None:
         tts_cfg = config.get("tts", {})
         llm_cfg = config.get("llm", {})
+        self.requested_model = (requested_model or "").strip()
+        self.forced_provider = provider_for_model(self.requested_model)
         self.provider = str(tts_cfg.get("provider", "elevenlabs")).strip().lower()
         self.model = str(tts_cfg.get("model", "eleven_flash_v2_5")).strip()
         self.default_voice = str(tts_cfg.get("default_voice", "es_female_warm")).strip()
         self.elevenlabs_api_key = str(tts_cfg.get("elevenlabs_api_key", "")).strip()
         self.cartesia_api_key = str(tts_cfg.get("cartesia_api_key", "")).strip()
+        self.azure_api_key = str(tts_cfg.get("azure_api_key", "")).strip()
+        self.azure_region = str(tts_cfg.get("azure_region", "eastus")).strip() or "eastus"
         self.openai_api_key = str(llm_cfg.get("openai_api_key", "")).strip()
 
     def active_provider(self) -> str:
-        """Select configured TTS provider or fall back cleanly."""
+        """Select TTS provider from requested model profile first, or configured default."""
+        if self.forced_provider:
+            return self.forced_provider
         if self.provider in ("piper", "local"):
             return "piper"
+        if self.provider == "kokoro":
+            return "kokoro"
+        if self.provider == "azure" and self.azure_api_key:
+            return "azure"
         if self.provider == "elevenlabs" and self.elevenlabs_api_key:
             return "elevenlabs"
         if self.provider == "cartesia" and self.cartesia_api_key:
@@ -175,8 +303,20 @@ class StreamingTtsRouter:
         resolved_voice = resolve_voice_id(provider, voice, self.default_voice)
         clamped_speed = clamp_speed(provider, speed)
 
+        if provider == "kokoro":
+            async for chunk in self._stream_kokoro_pcm24(clean_text, resolved_voice, clamped_speed):
+                yield chunk
+            return
+
         if provider == "piper":
             async for chunk in self._stream_piper_pcm24(clean_text, resolved_voice, clamped_speed):
+                yield chunk
+            return
+
+        if provider == "azure":
+            if not self.azure_api_key:
+                raise RuntimeError("Azure Speech API Key no configurada en /admin de Ariana VozLab.")
+            async for chunk in self._stream_azure_pcm24(clean_text, resolved_voice, clamped_speed):
                 yield chunk
             return
 
@@ -195,13 +335,32 @@ class StreamingTtsRouter:
             return
 
         if not self.openai_api_key:
-            raise RuntimeError("Ninguna API Key de TTS (ElevenLabs, Cartesia u OpenAI) esta configurada en /admin.")
+            raise RuntimeError("Ninguna API Key de TTS (Azure, ElevenLabs, Cartesia u OpenAI) esta configurada en /admin.")
         async for chunk in self._stream_openai_pcm24(clean_text, resolved_voice, clamped_speed):
             yield chunk
 
+    async def _stream_kokoro_pcm24(self, text: str, voice_name: str, speed: float) -> AsyncIterator[bytes]:
+        def synth() -> bytes:
+            engine = _get_kokoro_engine()
+            lang = "es" if voice_name.startswith(("ef_", "em_")) else "en-us"
+            samples, sample_rate = engine.create(text, voice=voice_name, speed=float(speed or 1.0), lang=lang)
+            if samples is None or len(samples) == 0:
+                return b""
+            pcm16 = np.clip(np.asarray(samples, dtype=np.float32) * 32767.0, -32768.0, 32767.0).astype(np.int16).tobytes()
+            if int(sample_rate) != 24000:
+                pcm16 = resample_pcm16(pcm16, int(sample_rate), 24000)
+            return pcm16
+
+        pcm_bytes = await asyncio.to_thread(synth)
+        chunk_size = 4800
+        for offset in range(0, len(pcm_bytes), chunk_size):
+            piece = pcm_bytes[offset : offset + chunk_size]
+            if piece:
+                yield piece
+
     async def _stream_piper_pcm24(self, text: str, voice_name: str, speed: float) -> AsyncIterator[bytes]:
         loop = asyncio.get_running_loop()
-        queue: asyncio.Queue[Optional[bytes | BaseException]] = asyncio.Queue()
+        queue: asyncio.Queue[bytes | BaseException | None] = asyncio.Queue()
 
         def worker() -> None:
             try:
@@ -233,8 +392,33 @@ class StreamingTtsRouter:
                 raise item
             yield item
 
+    async def _stream_azure_pcm24(self, text: str, voice_id: str, speed: float) -> AsyncIterator[bytes]:
+        parts = voice_id.split("-")
+        xml_lang = f"{parts[0]}-{parts[1]}" if len(parts) >= 2 else "es-EC"
+        rate_delta = int(round((float(speed or 1.0) - 1.0) * 100))
+        rate_str = f"{rate_delta:+d}%"
+        ssml = (
+            f"<speak version='1.0' xml:lang='{xml_lang}'>"
+            f"<voice name='{xml_escape(voice_id)}'>"
+            f"<prosody rate='{rate_str}'>{xml_escape(text)}</prosody>"
+            f"</voice></speak>"
+        )
+        url = f"https://{self.azure_region}.tts.speech.microsoft.com/cognitiveservices/v1"
+        headers = {
+            "Ocp-Apim-Subscription-Key": self.azure_api_key,
+            "Content-Type": "application/ssml+xml",
+            "X-Microsoft-OutputFormat": "raw-24khz-16bit-mono-pcm",
+            "User-Agent": "ariana-vozlab",
+        }
+        async with httpx.AsyncClient(timeout=30.0) as client:
+            async with client.stream("POST", url, headers=headers, content=ssml.encode("utf-8")) as resp:
+                resp.raise_for_status()
+                async for chunk in resp.aiter_bytes(chunk_size=4800):
+                    if chunk:
+                        yield chunk
+
     async def _stream_elevenlabs_pcm24(self, text: str, voice_id: str, speed: float) -> AsyncIterator[bytes]:
-        model_id = self.model or "eleven_flash_v2_5"
+        model_id = self.model if self.model.startswith("eleven_") else "eleven_flash_v2_5"
         url = (
             f"wss://api.elevenlabs.io/v1/text-to-speech/{voice_id}/stream-input"
             f"?model_id={model_id}&output_format=pcm_24000"
@@ -262,8 +446,9 @@ class StreamingTtsRouter:
                     break
 
     async def _stream_cartesia_pcm24(self, text: str, voice_id: str, speed: float) -> AsyncIterator[bytes]:
+        model_id = self.model if "sonic" in self.model.lower() else "sonic-2"
         payload = {
-            "model_id": self.model or "sonic-2",
+            "model_id": model_id,
             "transcript": text,
             "voice": {"mode": "id", "id": voice_id},
             "language": "es",

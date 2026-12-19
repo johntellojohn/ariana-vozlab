@@ -16,6 +16,7 @@ class TtsPreviewRequest(BaseModel):
     text: str = Field(min_length=1, max_length=1000)
     voice: str = ""
     speed: float = Field(default=1.0, ge=0.25, le=2.0)
+    model: str = ""
 
 
 @router.post("/tts/preview")
@@ -26,7 +27,7 @@ async def tts_preview(
 ) -> dict:
     """Synthesize a short preview WAV returned as base64 for /centro-calls."""
     cfg = request.app.state.config_store.get_all()
-    router_tts = StreamingTtsRouter(cfg)
+    router_tts = StreamingTtsRouter(cfg, requested_model=payload.model or None)
     try:
         wav_bytes = await router_tts.synthesize_preview_wav(
             text=payload.text,

@@ -17,7 +17,7 @@ async def health(request: Request) -> dict:
     stt_provider = str(cfg.get("stt", {}).get("provider", "deepgram")).strip().lower()
     tts_provider = str(cfg.get("tts", {}).get("provider", "elevenlabs")).strip().lower()
     stt_local = stt_provider in ("local", "faster-whisper", "whisper")
-    tts_local = tts_provider in ("piper", "local")
+    tts_local = tts_provider in ("piper", "local", "kokoro")
     return {
         "ok": True,
         "service": "ariana-vozlab",
@@ -31,6 +31,7 @@ async def health(request: Request) -> dict:
             "deepseek_configured": bool(str(cfg.get("llm", {}).get("deepseek_api_key", "")).strip()),
             "tts": tts_provider,
             "tts_local_ready": tts_local,
+            "azure_configured": bool(str(cfg.get("tts", {}).get("azure_api_key", "")).strip()),
             "elevenlabs_configured": bool(str(cfg.get("tts", {}).get("elevenlabs_api_key", "")).strip()),
             "cartesia_configured": bool(str(cfg.get("tts", {}).get("cartesia_api_key", "")).strip()),
         },
