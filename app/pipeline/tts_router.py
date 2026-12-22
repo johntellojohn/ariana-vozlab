@@ -445,26 +445,63 @@ class StreamingTtsRouter:
                 if msg.get("isFinal"):
                     break
 
+    async def _resolve_live_cartesia_spanish_voice(self, client: httpx.AsyncClient, headers: dict[str, str]) -> str | None:
+        resp = await client.get("https://api.cartesia.ai/voices", headers=headers)
+        if resp.status_code != 200:
+            return None
+        payload = resp.json()
+        raw_voices = payload if isinstance(payload, list) else (payload.get("data") if isinstance(payload, dict) else [])
+        if not isinstance(raw_voices, list):
+            return None
+        fallback_any: str | None = None
+        for item in raw_voices:
+            if not isinstance(item, dict):
+                continue
+            vid = str(item.get("id") or "").strip()
+            if not vid:
+                continue
+            if fallback_any is None:
+                fallback_any = vid
+            lang = str(item.get("language") or "").strip().lower()
+            if lang == "es":
+                return vid
+        return fallback_any
+
     async def _stream_cartesia_pcm24(self, text: str, voice_id: str, speed: float) -> AsyncIterator[bytes]:
         model_id = self.model if "sonic" in self.model.lower() else "sonic-3"
         clamped_speed = round(max(0.6, min(1.5, float(speed or 1.0))), 2)
-        payload: dict[str, Any] = {
-            "model_id": model_id,
-            "transcript": text,
-            "voice": {"mode": "id", "id": voice_id},
-            "language": "es",
-            "output_format": {"container": "raw", "encoding": "pcm_s16le", "sample_rate": 24000},
-        }
-        if abs(clamped_speed - 1.0) >= 0.05:
-            payload["generation_config"] = {"speed": clamped_speed}
         headers = {
             "X-API-Key": self.cartesia_api_key,
             "Authorization": f"Bearer {self.cartesia_api_key}",
             "Cartesia-Version": "2025-04-16",
             "Content-Type": "application/json",
         }
+
+        def build_payload(vid: str) -> dict[str, Any]:
+            body: dict[str, Any] = {
+                "model_id": model_id,
+                "transcript": text,
+                "voice": {"mode": "id", "id": vid},
+                "language": "es",
+                "output_format": {"container": "raw", "encoding": "pcm_s16le", "sample_rate": 24000},
+            }
+            if abs(clamped_speed - 1.0) >= 0.05:
+                body["generation_config"] = {"speed": clamped_speed}
+            return body
+
         async with httpx.AsyncClient(timeout=30.0) as client:
-            async with client.stream("POST", "https://api.cartesia.ai/tts/bytes", headers=headers, json=payload) as resp:
+            async with client.stream("POST", "https://api.cartesia.ai/tts/bytes", headers=headers, json=build_payload(voice_id)) as resp:
+                if resp.status_code == 404:
+                    live_vid = await self._resolve_live_cartesia_spanish_voice(client, headers)
+                    if live_vid and live_vid != voice_id:
+                        async with client.stream("POST", "https://api.cartesia.ai/tts/bytes", headers=headers, json=build_payload(live_vid)) as retry_resp:
+                            if retry_resp.status_code >= 400:
+                                err_body = (await retry_resp.aread()).decode("utf-8", errors="ignore")[:300]
+                                raise RuntimeError(f"Cartesia HTTP {retry_resp.status_code}: {err_body}")
+                            async for chunk in retry_resp.aiter_bytes(chunk_size=4800):
+                                if chunk:
+                                    yield chunk
+                        return
                 if resp.status_code >= 400:
                     err_body = (await resp.aread()).decode("utf-8", errors="ignore")[:300]
                     raise RuntimeError(f"Cartesia HTTP {resp.status_code}: {err_body}")
