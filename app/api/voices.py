@@ -2,14 +2,19 @@
 
 from __future__ import annotations
 
+import time
 from typing import Any
 
+import httpx
 from fastapi import APIRouter, Depends, Query, Request
 
 from app.auth.api_key_auth import authenticate_api_key
 from app.pipeline.tts_router import provider_for_model
 
 router = APIRouter(tags=["catalog"])
+
+_ELEVENLABS_VOICES_CACHE: dict[str, tuple[float, list[dict[str, str]]]] = {}
+_ELEVENLABS_CACHE_TTL_SECONDS = 60.0
 
 DEFAULT_VOICES: dict[str, dict[str, Any]] = {
     "kokoro": {
@@ -71,11 +76,12 @@ DEFAULT_VOICES: dict[str, dict[str, Any]] = {
     "elevenlabs": {
         "speed_min": 0.7,
         "speed_max": 1.2,
-        "default_voice": "es_female_warm",
+        "default_voice": "A3X0swMbEjdAQlZ4KDyY",
         "voices": [
-            {"id": "es_female_warm", "label": "Sofia Latina (Calida)"},
-            {"id": "es_female_pro", "label": "Valeria Profesional"},
-            {"id": "es_male_neutral", "label": "Mateo Neutro"},
+            {"id": "A3X0swMbEjdAQlZ4KDyY", "label": "Christopher ES Ecuador (ElevenLabs)"},
+            {"id": "es_female_warm", "label": "Sofia Calida (ElevenLabs Base)"},
+            {"id": "es_female_pro", "label": "Valeria Profesional (ElevenLabs Base)"},
+            {"id": "es_male_neutral", "label": "Mateo Neutro (ElevenLabs Base)"},
         ],
     },
     "cartesia": {
@@ -142,6 +148,95 @@ async def list_models(
     }
 
 
+def _fetch_elevenlabs_account_voices(api_key: str) -> list[dict[str, str]]:
+    clean_key = (api_key or "").strip()
+    if not clean_key:
+        return []
+
+    now = time.monotonic()
+    cached = _ELEVENLABS_VOICES_CACHE.get(clean_key)
+    if cached and (now - cached[0]) < _ELEVENLABS_CACHE_TTL_SECONDS:
+        return cached[1]
+
+    try:
+        with httpx.Client(timeout=6.0) as client:
+            resp = client.get(
+                "https://api.elevenlabs.io/v1/voices",
+                headers={"xi-api-key": clean_key, "Accept": "application/json"},
+            )
+            if resp.status_code != 200:
+                return []
+            payload = resp.json()
+    except Exception:
+        return []
+
+    raw_voices = payload.get("voices") if isinstance(payload, dict) else None
+    if not isinstance(raw_voices, list):
+        return []
+
+    prioritized: list[tuple[int, dict[str, str]]] = []
+    for item in raw_voices:
+        if not isinstance(item, dict):
+            continue
+        vid = str(item.get("voice_id") or "").strip()
+        name = str(item.get("name") or "").strip()
+        if not vid or not name:
+            continue
+
+        category = str(item.get("category") or "").strip().lower()
+        labels = item.get("labels") if isinstance(item.get("labels"), dict) else {}
+        accent = str(labels.get("accent") or "").strip()
+        language = str(labels.get("language") or "").strip()
+        desc_parts = [p for p in [accent, language] if p]
+        suffix = " · ".join(desc_parts) if desc_parts else (category or "ElevenLabs")
+        entry = {"id": vid, "label": f"{name} ({suffix})"}
+
+        low_meta = f"{name} {accent} {language} {category}".lower()
+        is_user_voice = category in ("cloned", "generated", "professional", "high_quality") or category != "premade"
+        is_spanish = any(k in low_meta for k in ("spanish", "ecuador", "colomb", "mexic", "latin", "espa", "es"))
+        priority = 0 if (is_user_voice and is_spanish) else (1 if is_user_voice else (2 if is_spanish else 3))
+        prioritized.append((priority, entry))
+
+    prioritized.sort(key=lambda pair: (pair[0], pair[1]["label"].lower()))
+    result = [entry for _, entry in prioritized]
+    _ELEVENLABS_VOICES_CACHE[clean_key] = (now, result)
+    return result
+
+
+def get_voices_for_provider(tts_provider: str, cfg: dict[str, Any]) -> dict[str, Any]:
+    provider = (tts_provider or "kokoro").strip().lower()
+    base = DEFAULT_VOICES.get(provider, DEFAULT_VOICES["kokoro"])
+    voices = list(base["voices"])
+    default_voice = str(base.get("default_voice", "ef_dora"))
+
+    if provider == "elevenlabs":
+        api_key = str((cfg.get("tts") or {}).get("elevenlabs_api_key") or "").strip()
+        dynamic = _fetch_elevenlabs_account_voices(api_key)
+        if dynamic:
+            merged: list[dict[str, str]] = []
+            seen: set[str] = set()
+            for item in dynamic + voices:
+                vid = item["id"]
+                if vid not in seen:
+                    seen.add(vid)
+                    merged.append(item)
+            voices = merged
+
+    return {
+        "speed_min": base["speed_min"],
+        "speed_max": base["speed_max"],
+        "default_voice": default_voice,
+        "voices": voices,
+    }
+
+
+def get_full_voices_catalog(cfg: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    return {
+        provider: get_voices_for_provider(provider, cfg)
+        for provider in DEFAULT_VOICES
+    }
+
+
 @router.get("/api/voices")
 async def list_voices(
     request: Request,
@@ -152,7 +247,7 @@ async def list_voices(
     cfg = request.app.state.config_store.get_all()
     forced_provider = provider_for_model(model)
     tts_provider = forced_provider or str(cfg.get("tts", {}).get("provider", "kokoro")).lower()
-    catalog = DEFAULT_VOICES.get(tts_provider, DEFAULT_VOICES["kokoro"])
+    catalog = get_voices_for_provider(tts_provider, cfg)
     default_voice = (
         catalog.get("default_voice", "ef_dora")
         if forced_provider

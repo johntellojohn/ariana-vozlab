@@ -16,7 +16,7 @@ from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel, Field
 
 from app import __version__
-from app.api.voices import DEFAULT_VOICES
+from app.api.voices import get_full_voices_catalog
 from app.auth.admin_auth import (
     SESSION_COOKIE_NAME,
     SESSION_MAX_AGE_SECONDS,
@@ -320,10 +320,11 @@ async def admin_list_profiles(
     request: Request,
     _: str = Depends(require_admin_api),
 ) -> dict[str, Any]:
+    cfg = request.app.state.config_store.get_all()
     return {
         "ok": True,
         "profiles": request.app.state.platform_store.list_profiles(only_active=False),
-        "voices_catalog": DEFAULT_VOICES,
+        "voices_catalog": get_full_voices_catalog(cfg),
     }
 
 
