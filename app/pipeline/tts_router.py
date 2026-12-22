@@ -446,26 +446,32 @@ class StreamingTtsRouter:
                     break
 
     async def _resolve_live_cartesia_spanish_voice(self, client: httpx.AsyncClient, headers: dict[str, str]) -> str | None:
-        resp = await client.get("https://api.cartesia.ai/voices", headers=headers)
+        resp = await client.get(
+            "https://api.cartesia.ai/voices",
+            params={"limit": 30, "language": "es"},
+            headers=headers,
+        )
         if resp.status_code != 200:
             return None
         payload = resp.json()
         raw_voices = payload if isinstance(payload, list) else (payload.get("data") if isinstance(payload, dict) else [])
         if not isinstance(raw_voices, list):
             return None
-        fallback_any: str | None = None
+        fallback_es: str | None = None
         for item in raw_voices:
             if not isinstance(item, dict):
                 continue
             vid = str(item.get("id") or "").strip()
             if not vid:
                 continue
-            if fallback_any is None:
-                fallback_any = vid
             lang = str(item.get("language") or "").strip().lower()
-            if lang == "es":
-                return vid
-        return fallback_any
+            desc = f"{item.get('name') or ''} {item.get('description') or ''}".lower()
+            if lang.startswith("es") or lang == "":
+                if fallback_es is None:
+                    fallback_es = vid
+                if any(k in desc for k in ("mexic", "colomb", "ecuador", "latin", "per", "argent", "chile")):
+                    return vid
+        return fallback_es
 
     async def _stream_cartesia_pcm24(self, text: str, voice_id: str, speed: float) -> AsyncIterator[bytes]:
         model_id = self.model if "sonic" in self.model.lower() else "sonic-3"

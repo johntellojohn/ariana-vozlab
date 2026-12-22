@@ -218,6 +218,7 @@ def _fetch_cartesia_spanish_voices(api_key: str) -> list[dict[str, str]]:
         with httpx.Client(timeout=6.0) as client:
             resp = client.get(
                 "https://api.cartesia.ai/voices",
+                params={"limit": 50, "language": "es"},
                 headers={
                     "X-API-Key": clean_key,
                     "Authorization": f"Bearer {clean_key}",
@@ -245,10 +246,12 @@ def _fetch_cartesia_spanish_voices(api_key: str) -> list[dict[str, str]]:
         desc = str(item.get("description") or "").strip()
         if not vid or not name:
             continue
-        if lang and lang != "es":
+        if lang and not lang.startswith("es"):
             continue
         is_owner = bool(item.get("is_owner"))
-        tag = "Propia · ES" if is_owner else "Cartesia · ES"
+        gender = str(item.get("gender") or "").strip().lower()
+        gender_tag = "F" if gender == "feminine" else ("M" if gender == "masculine" else "")
+        tag = f"Propia · ES{(' · ' + gender_tag) if gender_tag else ''}" if is_owner else f"Cartesia · ES{(' · ' + gender_tag) if gender_tag else ''}"
         entry = {"id": vid, "label": f"{name} ({tag})"}
         low = f"{name} {desc}".lower()
         is_latam = any(k in low for k in ("mexic", "colomb", "ecuador", "latin", "per", "argent", "chile"))
