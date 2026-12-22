@@ -45,10 +45,10 @@ ELEVENLABS_VOICE_ALIASES = {
 }
 
 CARTESIA_VOICE_ALIASES = {
-    "cartesia_es_female": "694f9389-aac1-45b6-b726-9d9369183238",
-    "cartesia_es_male": "a0e99841-438c-4a64-b679-ae501e7d6091",
-    "es_female_warm": "694f9389-aac1-45b6-b726-9d9369183238",
-    "marin": "694f9389-aac1-45b6-b726-9d9369183238",
+    "cartesia_es_female": "5c5ad5e7-1020-476b-8b91-fdcbe9cc313c",
+    "cartesia_es_male": "34dbb662-8e98-413c-a1ef-1a3407675fe7",
+    "es_female_warm": "5c5ad5e7-1020-476b-8b91-fdcbe9cc313c",
+    "marin": "5c5ad5e7-1020-476b-8b91-fdcbe9cc313c",
 }
 
 PIPER_VOICE_ALIASES = {
@@ -446,23 +446,28 @@ class StreamingTtsRouter:
                     break
 
     async def _stream_cartesia_pcm24(self, text: str, voice_id: str, speed: float) -> AsyncIterator[bytes]:
-        model_id = self.model if "sonic" in self.model.lower() else "sonic-2"
-        payload = {
+        model_id = self.model if "sonic" in self.model.lower() else "sonic-3"
+        clamped_speed = round(max(0.6, min(1.5, float(speed or 1.0))), 2)
+        payload: dict[str, Any] = {
             "model_id": model_id,
             "transcript": text,
             "voice": {"mode": "id", "id": voice_id},
             "language": "es",
             "output_format": {"container": "raw", "encoding": "pcm_s16le", "sample_rate": 24000},
-            "speed": "normal" if abs(speed - 1.0) < 0.08 else ("fast" if speed > 1.0 else "slow"),
         }
+        if abs(clamped_speed - 1.0) >= 0.05:
+            payload["generation_config"] = {"speed": clamped_speed}
         headers = {
             "X-API-Key": self.cartesia_api_key,
-            "Cartesia-Version": "2024-11-13",
+            "Authorization": f"Bearer {self.cartesia_api_key}",
+            "Cartesia-Version": "2025-04-16",
             "Content-Type": "application/json",
         }
         async with httpx.AsyncClient(timeout=30.0) as client:
             async with client.stream("POST", "https://api.cartesia.ai/tts/bytes", headers=headers, json=payload) as resp:
-                resp.raise_for_status()
+                if resp.status_code >= 400:
+                    err_body = (await resp.aread()).decode("utf-8", errors="ignore")[:300]
+                    raise RuntimeError(f"Cartesia HTTP {resp.status_code}: {err_body}")
                 async for chunk in resp.aiter_bytes(chunk_size=4800):
                     if chunk:
                         yield chunk

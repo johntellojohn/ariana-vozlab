@@ -14,6 +14,7 @@ from app.pipeline.tts_router import provider_for_model
 router = APIRouter(tags=["catalog"])
 
 _ELEVENLABS_VOICES_CACHE: dict[str, tuple[float, list[dict[str, str]]]] = {}
+_CARTESIA_VOICES_CACHE: dict[str, tuple[float, list[dict[str, str]]]] = {}
 _ELEVENLABS_CACHE_TTL_SECONDS = 60.0
 
 DEFAULT_VOICES: dict[str, dict[str, Any]] = {
@@ -85,12 +86,12 @@ DEFAULT_VOICES: dict[str, dict[str, Any]] = {
         ],
     },
     "cartesia": {
-        "speed_min": 0.5,
+        "speed_min": 0.6,
         "speed_max": 1.5,
         "default_voice": "cartesia_es_female",
         "voices": [
-            {"id": "cartesia_es_female", "label": "Camila Natural"},
-            {"id": "cartesia_es_male", "label": "Santiago Claro"},
+            {"id": "cartesia_es_female", "label": "Daniela Latina (Cartesia Sonic-3)"},
+            {"id": "cartesia_es_male", "label": "Santiago Latino (Cartesia Sonic-3)"},
         ],
     },
 }
@@ -203,6 +204,63 @@ def _fetch_elevenlabs_account_voices(api_key: str) -> list[dict[str, str]]:
     return result
 
 
+def _fetch_cartesia_spanish_voices(api_key: str) -> list[dict[str, str]]:
+    clean_key = (api_key or "").strip()
+    if not clean_key:
+        return []
+
+    now = time.monotonic()
+    cached = _CARTESIA_VOICES_CACHE.get(clean_key)
+    if cached and (now - cached[0]) < _ELEVENLABS_CACHE_TTL_SECONDS:
+        return cached[1]
+
+    try:
+        with httpx.Client(timeout=6.0) as client:
+            resp = client.get(
+                "https://api.cartesia.ai/voices",
+                headers={
+                    "X-API-Key": clean_key,
+                    "Authorization": f"Bearer {clean_key}",
+                    "Cartesia-Version": "2025-04-16",
+                    "Accept": "application/json",
+                },
+            )
+            if resp.status_code != 200:
+                return []
+            payload = resp.json()
+    except Exception:
+        return []
+
+    raw_voices = payload if isinstance(payload, list) else (payload.get("data") if isinstance(payload, dict) else None)
+    if not isinstance(raw_voices, list):
+        return []
+
+    prioritized: list[tuple[int, dict[str, str]]] = []
+    for item in raw_voices:
+        if not isinstance(item, dict):
+            continue
+        vid = str(item.get("id") or "").strip()
+        name = str(item.get("name") or "").strip()
+        lang = str(item.get("language") or "").strip().lower()
+        desc = str(item.get("description") or "").strip()
+        if not vid or not name:
+            continue
+        if lang and lang != "es":
+            continue
+        is_owner = bool(item.get("is_owner"))
+        tag = "Propia · ES" if is_owner else "Cartesia · ES"
+        entry = {"id": vid, "label": f"{name} ({tag})"}
+        low = f"{name} {desc}".lower()
+        is_latam = any(k in low for k in ("mexic", "colomb", "ecuador", "latin", "per", "argent", "chile"))
+        priority = 0 if is_owner else (1 if is_latam else 2)
+        prioritized.append((priority, entry))
+
+    prioritized.sort(key=lambda pair: (pair[0], pair[1]["label"].lower()))
+    result = [entry for _, entry in prioritized[:30]]
+    _CARTESIA_VOICES_CACHE[clean_key] = (now, result)
+    return result
+
+
 def get_voices_for_provider(tts_provider: str, cfg: dict[str, Any]) -> dict[str, Any]:
     provider = (tts_provider or "kokoro").strip().lower()
     base = DEFAULT_VOICES.get(provider, DEFAULT_VOICES["kokoro"])
@@ -221,6 +279,19 @@ def get_voices_for_provider(tts_provider: str, cfg: dict[str, Any]) -> dict[str,
                     seen.add(vid)
                     merged.append(item)
             voices = merged
+    elif provider == "cartesia":
+        api_key = str((cfg.get("tts") or {}).get("cartesia_api_key") or "").strip()
+        dynamic = _fetch_cartesia_spanish_voices(api_key)
+        if dynamic:
+            merged = []
+            seen = set()
+            for item in dynamic + voices:
+                vid = item["id"]
+                if vid not in seen:
+                    seen.add(vid)
+                    merged.append(item)
+            voices = merged
+            default_voice = voices[0]["id"]
 
     return {
         "speed_min": base["speed_min"],
