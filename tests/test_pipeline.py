@@ -43,6 +43,7 @@ def test_audio_resampling_and_sentence_chunker() -> None:
 
 def test_vad_detects_speech_start_and_end() -> None:
     vad = SileroOrRmsVad(threshold=0.5, min_silence_ms=160, rms_fallback_threshold=0.01)
+    vad._ort_session = None
 
     loud_frame = (np.full(512, 8000, dtype=np.int16)).tobytes()
     quiet_frame = (np.zeros(512, dtype=np.int16)).tobytes()
@@ -297,6 +298,7 @@ def test_whisper_hallucination_filter_and_sustained_vad_speech_started() -> None
     assert kept == "Quiero agendar una cita"
 
     vad = SileroOrRmsVad(threshold=0.5, min_silence_ms=160, rms_fallback_threshold=0.01)
+    vad._ort_session = None
     loud = (np.full(512, 8500, dtype=np.int16)).tobytes()
     # Single 32ms frame should not trigger barge-in speech_started
     assert vad.process_pcm16_16k(loud).speech_started is False

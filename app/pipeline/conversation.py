@@ -60,9 +60,6 @@ class ConversationHistory:
         if not cid:
             return False
 
-        if cid not in self._pending_tool_ids and not self._has_tool_call_in_tail_block(cid):
-            return False
-
         tool_msg: dict[str, Any] = {
             "role": "tool",
             "tool_call_id": cid,
