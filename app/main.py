@@ -17,8 +17,10 @@ from app.api.admin_api import router as admin_router
 from app.api.health import router as health_router
 from app.api.oauth_portal_api import router as oauth_portal_router
 from app.api.preview import router as preview_router
+from app.api.realtime_sessions import router as realtime_sessions_router
 from app.api.transcriptions import router as transcriptions_router
 from app.api.voices import router as voices_router
+from app.auth.ephemeral_sessions import EphemeralSessionStore
 from app.config import Settings, get_settings
 from app.pipeline.stt_router import warmup_local_stt
 from app.pipeline.tts_router import warmup_local_tts
@@ -86,6 +88,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.request_store = request_store
     app.state.platform_store = platform_store
     app.state.identity_store = identity_store
+    app.state.ephemeral_sessions = EphemeralSessionStore()
     app.state.started_at = datetime.now(timezone.utc)
 
     static_dir = Path(__file__).resolve().parent / "web" / "static"
@@ -105,6 +108,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(health_router)
     app.include_router(voices_router)
     app.include_router(preview_router)
+    app.include_router(realtime_sessions_router)
     app.include_router(transcriptions_router)
     app.include_router(admin_router)
     app.include_router(oauth_portal_router)

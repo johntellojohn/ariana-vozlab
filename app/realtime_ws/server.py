@@ -22,6 +22,7 @@ async def _handle_realtime_ws(
     *,
     is_web_demo: bool,
     api_key: dict[str, Any] | None = None,
+    preloaded_session: dict[str, Any] | None = None,
 ) -> None:
     config_store = websocket.app.state.config_store
     request_store = websocket.app.state.request_store
@@ -50,6 +51,21 @@ async def _handle_realtime_ws(
         emit=emit,
         requested_model=requested_model,
     )
+
+    if preloaded_session:
+        await pipeline.apply_session_update(dict(preloaded_session))
+        await emit(
+            session_updated_event(
+                {
+                    "tenant": pipeline.tenant,
+                    "agent_id": pipeline.agent_id,
+                    "call_id": pipeline.call_id,
+                    "voice": pipeline.voice,
+                    "speed": pipeline.speed,
+                    "model": requested_model,
+                }
+            )
+        )
 
     try:
         while True:
@@ -157,12 +173,26 @@ async def realtime_websocket(websocket: WebSocket) -> None:
 
 @router.websocket("/ws/web-call")
 async def web_call_websocket(websocket: WebSocket) -> None:
-    """Browser Voice Playground endpoint (authenticated via admin cookie or vl_live_... API Key)."""
+    """Browser Voice Playground & Ari Copilot Realtime endpoint (admin cookie, vl_sess_..., or vl_live_...)."""
     config_store = websocket.app.state.config_store
     cookie_user = read_session_username(config_store, websocket.cookies.get(SESSION_COOKIE_NAME))
 
     if cookie_user:
         await _handle_realtime_ws(websocket, is_web_demo=True, api_key=None)
+        return
+
+    token_param = (websocket.query_params.get("token") or "").strip()
+    if token_param.startswith("vl_sess_"):
+        ephemeral_entry = websocket.app.state.ephemeral_sessions.consume(token_param)
+        if ephemeral_entry is None:
+            await websocket.close(code=status.WS_1008_POLICY_VIOLATION, reason="ephemeral_session_expired")
+            return
+        await _handle_realtime_ws(
+            websocket,
+            is_web_demo=False,
+            api_key=ephemeral_entry["api_key"],
+            preloaded_session=ephemeral_entry.get("session_config") or {},
+        )
         return
 
     requested_model = (websocket.query_params.get("model") or "vozlab-es-rapido").strip() or "vozlab-es-rapido"

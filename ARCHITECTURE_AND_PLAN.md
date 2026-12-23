@@ -194,9 +194,11 @@ ariana-vozlab/
   - [ ] Completar descarga inicial de `large-v3-turbo` (~1.6 GB) en `DESKTOP-74SUS70` y validar segunda llamada real con filtro anti-asteriscos (`c92a706`) + voz Piper seleccionada en `/centro-calls` (`a1dda24b1`).
   - [ ] Cambiar LLM Principal del agente de prueba en EVA de `gpt-4o-mini` a `gpt-4.1` / `gpt-4o` / `deepseek-chat` y probar agenda completa por WhatsApp WebRTC y Troncal PBX (`ariana-asterisk`).
   - [ ] Configurar arranque persistente en segundo plano de Windows (`DESKTOP-74SUS70`) para no depender de la consola SSH abierta.
-- [ ] **Fase 5 — Reporte de costos en EVA + Hardening multi-tenant:** *(Pendiente)*
-  - Enviar reporte de consumo desde VozLab hacia `VoiceCallEventController` en EVA.
-  - Límites de concurrencia, timeouts de inactividad, alertas en el panel y automatización de renovación SSL compartida.
+- [ ] **Fase 5 — Reporte de costos en EVA + Hardening multi-tenant:** *(En progreso)*
+  - [x] `POST /api/realtime/client-sessions` + soporte de tokens efímeros `vl_sess_...` en `/ws/web-call` para **Ari Copilot Realtime** (sin exponer `vl_live_...` ni API keys al navegador).
+  - [x] `ConversationHistory` atómica (`app/pipeline/conversation.py`) para no partir pares `assistant(tool_calls) + tool` ni dejar batches incompletos tras interrupciones, caché de `voice_id` en Cartesia y pool HTTP keep-alive para `AsyncOpenAI`.
+  - [ ] Enviar reporte de consumo desde VozLab hacia `VoiceCallEventController` en EVA.
+  - [ ] Límites de concurrencia, timeouts de inactividad, alertas en el panel y automatización de renovación SSL compartida.
 
 ---
 

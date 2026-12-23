@@ -11,6 +11,7 @@ import uuid
 from typing import Any, Awaitable, Callable, Optional
 
 from app.pipeline.audio_utils import SentenceStreamBuffer, clean_text_for_tts, resample_pcm16
+from app.pipeline.conversation import ConversationHistory
 from app.pipeline.llm_router import StreamingLlmRouter
 from app.pipeline.stt_router import (
     DeepgramLiveStt,
@@ -112,8 +113,9 @@ class VoicePipelineSession:
             min_silence_ms=int(latency_cfg.get("vad_min_silence_ms", 300)),
         )
         self.stt_live: Optional[DeepgramLiveStt] = None
-        self.history: list[dict[str, Any]] = []
+        self.conversation = ConversationHistory(max_messages=40, compact_tool_chars=1200)
         self._tool_call_names: dict[str, str] = {}
+        self._session_started_logged = False
         self._active_response_task: Optional[asyncio.Task[None]] = None
         self._stt_queue: asyncio.Queue[Optional[bytes]] = asyncio.Queue()
         self._stt_worker_task: Optional[asyncio.Task[None]] = None
@@ -122,6 +124,11 @@ class VoicePipelineSession:
         self._is_bot_speaking = False
         self._last_stt_ms = 0
         self._last_speech_end_at: float | None = None
+
+    @property
+    def history(self) -> list[dict[str, Any]]:
+        """Expose underlying message list for backwards-compatible inspection/tests."""
+        return self.conversation._messages
 
     def _resolve_llm_router(self, cfg: dict[str, Any]) -> StreamingLlmRouter:
         llm_cfg = cfg.get("llm", {})
@@ -198,23 +205,36 @@ class VoicePipelineSession:
                 self.llm_api_key = str(text_llm["api_key"]).strip()
             if text_llm.get("base_url"):
                 self.llm_base_url = str(text_llm["base_url"]).strip()
-        else:
+        elif not self.llm_api_key:
             self.llm_provider = str(llm_cfg.get("provider", "openai")).lower()
             self.llm_model = str(llm_cfg.get("model", "gpt-4o-mini"))
 
+        if session_cfg.get("barge_in_enabled") is not None:
+            self.barge_in_enabled = bool(session_cfg["barge_in_enabled"])
+
+        turn_detection = session_cfg.get("turn_detection") or {}
+        vad_silence = session_cfg.get("vad_min_silence_ms") or turn_detection.get("silence_duration_ms")
+        if vad_silence is not None:
+            try:
+                self.vad.min_silence_ms = max(180, min(1500, int(vad_silence)))
+            except (TypeError, ValueError):
+                pass
+
         await self._ensure_live_stt(stt_cfg)
 
-        self.request_store.record(
-            request_type="ws_session_start",
-            status="ok",
-            tenant=self.tenant,
-            agent_id=self.agent_id,
-            call_id=self.call_id,
-            model=f"{self.requested_model} -> {self.llm_model}",
-            voice=self.voice,
-            speed=self.speed,
-            summary=f"Pipeline streaming listo (VAD={self.vad.engine_name}, STT={stt_cfg.get('provider', 'deepgram')})",
-        )
+        if not self._session_started_logged:
+            self._session_started_logged = True
+            self.request_store.record(
+                request_type="ws_session_start",
+                status="ok",
+                tenant=self.tenant,
+                agent_id=self.agent_id,
+                call_id=self.call_id,
+                model=f"{self.requested_model} -> {self.llm_model}",
+                voice=self.voice,
+                speed=self.speed,
+                summary=f"Pipeline streaming listo (VAD={self.vad.engine_name}, STT={stt_cfg.get('provider', 'deepgram')})",
+            )
 
     async def _ensure_live_stt(self, stt_cfg: dict[str, Any]) -> None:
         if self.stt_live is not None:
@@ -344,7 +364,7 @@ class VoicePipelineSession:
         if self._last_speech_end_at is None:
             self._last_speech_end_at = time.monotonic()
         await self.emit(input_transcription_completed_event(clean))
-        self.history.append({"role": "user", "content": clean})
+        self.conversation.append_user(clean)
         self.start_response_task()
 
     async def add_tool_output(self, item: dict[str, Any]) -> None:
@@ -352,16 +372,17 @@ class VoicePipelineSession:
         output = str(item.get("output") or "")
         tool_name = str(item.get("name") or self._tool_call_names.get(call_id) or "").strip()
         if call_id:
-            tool_msg: dict[str, Any] = {
-                "role": "tool",
-                "tool_call_id": call_id,
-                "content": output,
-            }
-            if tool_name:
-                tool_msg["name"] = tool_name
-            self.history.append(tool_msg)
+            self.conversation.append_tool_output(call_id=call_id, output=output, tool_name=tool_name)
 
     def start_response_task(self, override_instructions: str = "") -> None:
+        # If multiple tools were issued in one batch and some outputs haven't arrived yet, wait for the remaining outputs
+        # unless this is an explicit exact-phrase override (e.g. transfer greeting).
+        if not override_instructions and self.conversation.has_pending_tools():
+            logger.info(
+                "[vozlab:turn] deferring response.create while waiting on pending tools=%s",
+                sorted(self.conversation.pending_tool_ids()),
+            )
+            return
         if self._active_response_task and not self._active_response_task.done():
             self._active_response_task.cancel()
         self._active_response_task = asyncio.create_task(
@@ -408,7 +429,7 @@ class VoicePipelineSession:
                         tts_ttfb_ms=tts_ttfb_ms,
                     )
                     spoken_parts.append(spoken_exact)
-                    self.history.append({"role": "assistant", "content": spoken_exact})
+                    self.conversation.append_assistant_text(spoken_exact)
                 else:
                     llm_router = self._resolve_llm_router(cfg)
                     sys_prompt = f"{self.instructions}\n\n{_VOICE_CALL_STYLE_HINT}"
@@ -417,7 +438,7 @@ class VoicePipelineSession:
 
                     messages: list[dict[str, Any]] = [
                         {"role": "system", "content": sys_prompt},
-                        *self.history[-24:],
+                        *self.conversation.build_window(max_messages=40),
                     ]
 
                     chunker = SentenceStreamBuffer(min_chars=12, max_chars=120)
@@ -468,19 +489,16 @@ class VoicePipelineSession:
                     if llm_res.tool_calls:
                         for tc in llm_res.tool_calls:
                             self._tool_call_names[tc.call_id] = tc.name
-                        self.history.append(
-                            {
-                                "role": "assistant",
-                                "content": clean_text_for_tts(llm_res.text) or None,
-                                "tool_calls": [
-                                    {
-                                        "id": tc.call_id,
-                                        "type": "function",
-                                        "function": {"name": tc.name, "arguments": tc.arguments},
-                                    }
-                                    for tc in llm_res.tool_calls
-                                ],
-                            }
+                        self.conversation.append_assistant_tool_calls(
+                            content=clean_text_for_tts(llm_res.text) or None,
+                            tool_calls=[
+                                {
+                                    "id": tc.call_id,
+                                    "type": "function",
+                                    "function": {"name": tc.name, "arguments": tc.arguments},
+                                }
+                                for tc in llm_res.tool_calls
+                            ],
                         )
                         for tc in llm_res.tool_calls:
                             await self.emit(
@@ -491,7 +509,7 @@ class VoicePipelineSession:
                                 )
                             )
                     elif llm_res.text:
-                        self.history.append({"role": "assistant", "content": llm_res.text})
+                        self.conversation.append_assistant_text(llm_res.text)
 
                 final_transcript = " ".join(spoken_parts).strip()
                 if final_transcript:

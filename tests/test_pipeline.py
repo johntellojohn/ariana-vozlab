@@ -571,3 +571,153 @@ def test_decode_audio_bytes_with_pyav_19() -> None:
     assert samples.dtype == np.float32
     # 4800 samples @ 24kHz -> ~3200 samples @ 16kHz
     assert 3000 <= samples.size <= 3400
+
+
+def test_conversation_history_never_splits_tool_blocks_and_reconciles_interrupted_tools() -> None:
+    from app.pipeline.conversation import ConversationHistory
+
+    conv = ConversationHistory(max_messages=6)
+    conv.append_user("Turno 1")
+    conv.append_assistant_tool_calls(
+        content=None,
+        tool_calls=[
+            {"id": "tc_1", "type": "function", "function": {"name": "gastos_prueba_listar", "arguments": "{}"}},
+            {"id": "tc_2", "type": "function", "function": {"name": "gastos_prueba_crear", "arguments": "{}"}},
+        ],
+    )
+    conv.append_tool_output(call_id="tc_1", output='{"ok":true}', tool_name="gastos_prueba_listar")
+    # Simulate user interruption before tc_2 returned: appending user must reconcile tc_2 cleanly.
+    conv.append_user("Espera mejor cambia el monto")
+    window = conv.build_window(max_messages=4)
+    # First element in window must never be an orphan 'tool' role.
+    assert window[0]["role"] != "tool"
+    roles = [m["role"] for m in window]
+    assert roles[-1] == "user"
+    # Verify every tool message in window has a preceding assistant(tool_calls).
+    for idx, msg in enumerate(window):
+        if msg["role"] == "tool":
+            assert idx > 0
+            assert any(
+                window[j].get("role") == "assistant" and window[j].get("tool_calls")
+                for j in range(idx)
+            )
+
+
+def test_ephemeral_client_session_connects_ws_without_exposing_api_key(tmp_path: Path) -> None:
+    settings = Settings(
+        app_env="test",
+        data_dir=tmp_path,
+        admin_bootstrap_user="admin",
+        admin_bootstrap_password="secret_password",
+    )
+    app = create_app(settings)
+    api_key = app.state.platform_store.create_api_key(name="EVA Copilot Key")["plaintext_key"]
+    client = TestClient(app)
+
+    issue = client.post(
+        "/api/realtime/client-sessions",
+        headers={"Authorization": f"Bearer {api_key}"},
+        json={
+            "model": "vozlab-kokoro-gratis",
+            "ttl_seconds": 120,
+            "session": {
+                "tenant": "sigcrm_demo",
+                "agent_id": "9",
+                "call_id": "copilot-9",
+                "instructions": "Eres Ari Copilot.",
+                "text_llm": {
+                    "provider": "openai",
+                    "model": "gpt-4o-mini",
+                    "api_key": "sk-secret-from-eva",
+                },
+                "audio": {"output": {"voice": "ef_dora", "speed": 1.05}},
+            },
+        },
+    )
+    assert issue.status_code == 200
+    data = issue.json()
+    assert data["ok"] is True
+    assert data["client_secret"].startswith("vl_sess_")
+    assert data["ws_path"].startswith("/ws/web-call?token=vl_sess_")
+
+    with client.websocket_connect(data["ws_path"]) as ws:
+        evt = ws.receive_json()
+        assert evt["type"] == "session.updated"
+        assert evt["session"]["tenant"] == "sigcrm_demo"
+        assert evt["session"]["voice"] == "ef_dora"
+        assert "api_key" not in str(evt)
+
+    # Single-use ephemeral token cannot be reused a second time.
+    try:
+        with client.websocket_connect(data["ws_path"]):
+            assert False, "Expected ephemeral token reuse to be rejected"
+    except Exception:
+        pass
+
+
+def test_cartesia_live_voice_id_is_cached_across_requests() -> None:
+    from app.pipeline import tts_router as tts_mod
+
+    tts_mod._CARTESIA_LIVE_VOICE_CACHE.clear()
+    calls: list[tuple[str, str]] = []
+
+    class FakeStreamResponse:
+        def __init__(self, status_code: int, body: bytes = b"") -> None:
+            self.status_code = status_code
+            self._body = body
+
+        async def __aenter__(self) -> "FakeStreamResponse":
+            return self
+
+        async def __aexit__(self, *args: Any) -> None:
+            return None
+
+        async def aread(self) -> bytes:
+            return self._body
+
+        async def aiter_bytes(self, chunk_size: int = 4800):
+            if self._body:
+                yield self._body
+
+    class FakeVoicesResponse:
+        status_code = 200
+
+        def json(self) -> list[dict[str, Any]]:
+            return [{"id": "live-es-voice-uuid", "language": "es", "name": "Sofia Latin"}]
+
+    class FakeClient:
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            pass
+
+        async def __aenter__(self) -> "FakeClient":
+            return self
+
+        async def __aexit__(self, *args: Any) -> None:
+            return None
+
+        def stream(self, method: str, url: str, **kwargs: Any) -> FakeStreamResponse:
+            vid = ((kwargs.get("json") or {}).get("voice") or {}).get("id", "")
+            calls.append(("tts", str(vid)))
+            if vid != "live-es-voice-uuid":
+                return FakeStreamResponse(404, b"not found")
+            return FakeStreamResponse(200, b"\x01\x00" * 16)
+
+        async def get(self, url: str, **kwargs: Any) -> FakeVoicesResponse:
+            calls.append(("voices", url))
+            return FakeVoicesResponse()
+
+    async def scenario() -> None:
+        router = tts_mod.StreamingTtsRouter(
+            {"tts": {"provider": "cartesia", "cartesia_api_key": "cart-test-key"}},
+            requested_model="vozlab-cartesia",
+        )
+        with patch("app.pipeline.tts_router.httpx.AsyncClient", FakeClient):
+            wav1 = await router.synthesize_preview_wav(text="Hola", voice="cartesia_es_female")
+            wav2 = await router.synthesize_preview_wav(text="Hola otra vez", voice="cartesia_es_female")
+            assert wav1[:4] == b"RIFF"
+            assert wav2[:4] == b"RIFF"
+
+    asyncio.run(scenario())
+    # First call hits 404 -> /voices -> retry; second call hits live-es-voice-uuid directly with zero /voices calls.
+    assert calls.count(("voices", "https://api.cartesia.ai/voices")) == 1
+    assert calls[-1] == ("tts", "live-es-voice-uuid")

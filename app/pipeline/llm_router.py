@@ -2,15 +2,38 @@
 
 from __future__ import annotations
 
+import hashlib
 import logging
+import threading
 import time
 from dataclasses import dataclass, field
 from typing import Any, Awaitable, Callable, Optional
 from urllib.parse import urlparse
 
+import httpx
 from openai import AsyncOpenAI
 
 logger = logging.getLogger("uvicorn.error")
+
+_OPENAI_CLIENT_POOL: dict[str, AsyncOpenAI] = {}
+_OPENAI_POOL_LOCK = threading.Lock()
+
+
+def _get_pooled_openai_client(api_key: str, base_url: str | None) -> AsyncOpenAI:
+    key_digest = hashlib.sha256(f"{base_url or ''}|{api_key}".encode("utf-8")).hexdigest()
+    with _OPENAI_POOL_LOCK:
+        client = _OPENAI_CLIENT_POOL.get(key_digest)
+        if client is not None:
+            return client
+        http_client = httpx.AsyncClient(
+            timeout=httpx.Timeout(45.0, connect=10.0),
+            limits=httpx.Limits(max_connections=64, max_keepalive_connections=24, keepalive_expiry=120.0),
+        )
+        client = AsyncOpenAI(api_key=api_key, base_url=base_url, http_client=http_client)
+        if len(_OPENAI_CLIENT_POOL) >= 64:
+            _OPENAI_CLIENT_POOL.clear()
+        _OPENAI_CLIENT_POOL[key_digest] = client
+        return client
 
 
 @dataclass
@@ -70,7 +93,7 @@ class StreamingLlmRouter:
         self.model = (model or "gpt-4o-mini").strip()
         resolved_base = self._normalize_base_url(base_url, self.provider)
         resolved_key = (api_key or "").strip() or ("ollama" if self.provider == "ollama" else "")
-        self.client = AsyncOpenAI(api_key=resolved_key, base_url=resolved_base)
+        self.client = _get_pooled_openai_client(resolved_key, resolved_base)
 
     @staticmethod
     def _normalize_base_url(base_url: str | None, provider: str) -> str | None:

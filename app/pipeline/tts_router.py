@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import hashlib
 import json
 import os
 import threading
@@ -22,6 +23,8 @@ _PIPER_CACHE: dict[str, Any] = {}
 _PIPER_LOCK = threading.Lock()
 _KOKORO_INSTANCE: Any = None
 _KOKORO_LOCK = threading.Lock()
+_CARTESIA_LIVE_VOICE_CACHE: dict[str, str] = {}
+_CARTESIA_CACHE_LOCK = threading.Lock()
 
 KOKORO_RELEASE_BASE = "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0"
 KOKORO_MODEL_FILE = "kokoro-v1.0.onnx"
@@ -495,11 +498,18 @@ class StreamingTtsRouter:
                 body["generation_config"] = {"speed": clamped_speed}
             return body
 
+        key_hash = hashlib.sha256(self.cartesia_api_key.encode("utf-8")).hexdigest()[:12]
+        cache_key = f"{key_hash}:{voice_id}"
+        with _CARTESIA_CACHE_LOCK:
+            effective_voice_id = _CARTESIA_LIVE_VOICE_CACHE.get(cache_key, voice_id)
+
         async with httpx.AsyncClient(timeout=30.0) as client:
-            async with client.stream("POST", "https://api.cartesia.ai/tts/bytes", headers=headers, json=build_payload(voice_id)) as resp:
+            async with client.stream("POST", "https://api.cartesia.ai/tts/bytes", headers=headers, json=build_payload(effective_voice_id)) as resp:
                 if resp.status_code == 404:
                     live_vid = await self._resolve_live_cartesia_spanish_voice(client, headers)
-                    if live_vid and live_vid != voice_id:
+                    if live_vid and live_vid != effective_voice_id:
+                        with _CARTESIA_CACHE_LOCK:
+                            _CARTESIA_LIVE_VOICE_CACHE[cache_key] = live_vid
                         async with client.stream("POST", "https://api.cartesia.ai/tts/bytes", headers=headers, json=build_payload(live_vid)) as retry_resp:
                             if retry_resp.status_code >= 400:
                                 err_body = (await retry_resp.aread()).decode("utf-8", errors="ignore")[:300]
