@@ -291,7 +291,7 @@ class IdentityOAuthStore:
                         "Ariana CRM / EVA",
                         "Integración nativa 1-click para todos los entornos y demos de EVA.",
                         self._eva_allowed_redirects
-                        or "https://*.sigcrm.pro/integraciones-cuentas/callback/*",
+                        or "https://sigcrm.pro/integraciones-cuentas/callback/*,https://*.sigcrm.pro/integraciones-cuentas/callback/*",
                         now,
                     ),
                 )
@@ -305,7 +305,7 @@ class IdentityOAuthStore:
                     (
                         secret_hash,
                         self._eva_allowed_redirects
-                        or "https://*.sigcrm.pro/integraciones-cuentas/callback/*",
+                        or "https://sigcrm.pro/integraciones-cuentas/callback/*,https://*.sigcrm.pro/integraciones-cuentas/callback/*",
                         self._eva_client_id,
                     ),
                 )

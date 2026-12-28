@@ -22,6 +22,7 @@ class Settings(BaseSettings):
     ariana_oauth_client_secret: str = "ariana_eva_oauth_change_me_2026"
     ariana_sso_secret: str = "ariana_eva_sso_change_me_2026"
     ariana_oauth_allowed_redirects: str = (
+        "https://sigcrm.pro/integraciones-cuentas/callback/*,"
         "https://*.sigcrm.pro/integraciones-cuentas/callback/*,"
         "http://localhost*/integraciones-cuentas/callback/*,"
         "http://127.0.0.1*/integraciones-cuentas/callback/*,"
