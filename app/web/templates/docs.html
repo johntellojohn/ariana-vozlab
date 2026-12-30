@@ -4,12 +4,13 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Ariana VozLab — Documentación API</title>
-  <link rel="stylesheet" href="/static/styles.css" />
+  <link rel="icon" type="image/png" href="/static/images/arifavicon.png?v={{ version }}" />
+  <link rel="stylesheet" href="/static/styles.css?v={{ version }}-bill2" />
 </head>
 <body>
   <header style="border-bottom:1px solid var(--border); padding:16px 28px; display:flex; align-items:center; justify-content:space-between;">
     <a href="{{ '/app' if is_authenticated else '/login' }}" class="brand-lockup">
-      <span class="brand-mark">V</span>
+      <span class="brand-mark"><img src="/static/images/arifavicon.png?v={{ version }}" alt="Ariana VozLab" class="brand-img" /></span>
       <span>Ariana VozLab <span class="muted" style="font-weight:400;">API Docs</span></span>
     </a>
     <div style="display:flex; gap:10px; align-items:center;">
