@@ -6,12 +6,14 @@ import asyncio
 import base64
 import csv
 import io
+import re
 import time
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile, status
-from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, StreamingResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, StreamingResponse
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel, Field
 
@@ -42,6 +44,157 @@ router = APIRouter(tags=["admin"])
 
 def _public_base_url(request: Request) -> str:
     return str(request.base_url).rstrip("/")
+
+
+def _is_secure_request(request: Request) -> bool:
+    return request.url.scheme == "https" or request.headers.get("x-forwarded-proto", "").lower() == "https"
+
+
+_SAFE_CODE_RE = re.compile(r"^[a-zA-Z0-9_-]{1,80}$")
+
+_SENSITIVE_TERMS_RE = re.compile(
+    r"\b("
+    r"kokoro-?82m|kokoro|piper|openai|gpt-?4o-?mini-?tts|gpt-?4o|azure|"
+    r"cartesia|sonic|elevenlabs|eleven|flash\s*v?2\.?5|"
+    r"faster-?whisper|whisper|onnxruntime|onnx|gpu|cpu|cuda|vps|"
+    r"ef_dora|es_mx-claude-high|es-ec-andreaneural|cartesia_es_female|es_female_warm|coral"
+    r")\b",
+    re.IGNORECASE,
+)
+
+_PUBLIC_FRIENDLY_COPY: dict[str, dict[str, str]] = {
+    "vozlab-local-gratis": {
+        "name": "VozLab Esencial",
+        "tier": "Nivel 1 · Esencial",
+        "purpose": "Ideal para respuestas rápidas, demos y alto volumen con máxima eficiencia.",
+    },
+    "vozlab-kokoro-gratis": {
+        "name": "VozLab Ágil",
+        "tier": "Nivel 1 · Alto Volumen",
+        "purpose": "Equilibrio ágil para asistentes continuos, automatizaciones y pruebas en vivo.",
+    },
+    "vozlab-es-rapido": {
+        "name": "VozLab Flexible",
+        "tier": "Nivel 2 · Dinámico",
+        "purpose": "Perfil adaptable para atención telefónica y flujos de voz cotidianos.",
+    },
+    "vozlab-openai-tts": {
+        "name": "VozLab Natural",
+        "tier": "Nivel 2 · Producción",
+        "purpose": "Ideal para conversaciones fluidas y asistentes virtuales con tono natural.",
+    },
+    "vozlab-azure-latam": {
+        "name": "VozLab LATAM",
+        "tier": "Nivel 2 · Regional",
+        "purpose": "Entonación cercana y clara pensada para atención al cliente en Latinoamérica.",
+    },
+    "vozlab-cartesia": {
+        "name": "VozLab Turbo",
+        "tier": "Nivel 3 · Ultra-Baja Latencia",
+        "purpose": "Diseñada para diálogos en tiempo real donde la velocidad de respuesta es clave.",
+    },
+    "vozlab-eleven-flash": {
+        "name": "VozLab Estudio",
+        "tier": "Nivel 3 · Máxima Expresividad",
+        "purpose": "Expresividad superior y matices humanos para experiencias de marca exigentes.",
+    },
+}
+
+
+def _infer_power_from_rate(call_rate: float) -> int:
+    if call_rate <= 0.012:
+        return 1
+    if call_rate <= 0.020:
+        return 2
+    if call_rate <= 0.032:
+        return 3
+    if call_rate <= 0.045:
+        return 4
+    return 5
+
+
+def _sanitize_public_text(text: str, fallback: str = "") -> str:
+    cleaned = _SENSITIVE_TERMS_RE.sub("", str(text or ""))
+    cleaned = re.sub(r"/app\s*->\s*[^.]+", "", cleaned, flags=re.IGNORECASE)
+    cleaned = re.sub(r"\(\$0\)|\$0|100%\s*locales?", "", cleaned, flags=re.IGNORECASE)
+    cleaned = re.sub(r"\s*[—·\-]+\s*$", "", cleaned)
+    cleaned = re.sub(r"^\s*[—·\-+]+\s*", "", cleaned)
+    cleaned = re.sub(r"\(\s*\)", "", cleaned)
+    cleaned = re.sub(r"\s{2,}", " ", cleaned).strip(" ,;-·")
+    cleaned = re.sub(r"\+\s*\.", ".", cleaned)
+    cleaned = re.sub(r"\b(?:STT|TTS)\s*\+", "", cleaned, flags=re.IGNORECASE)
+    cleaned = re.sub(r"\s{2,}", " ", cleaned).strip(" ,;-·+")
+    return cleaned if len(cleaned) >= 4 else fallback
+
+
+def _build_public_showcase_profiles(request: Request) -> list[dict[str, Any]]:
+    raw_profiles = request.app.state.platform_store.list_profiles(only_active=True)
+    items: list[dict[str, Any]] = []
+    for p in raw_profiles:
+        code = str(p.get("id") or "").strip()
+        if not code:
+            continue
+        call_rate = float(p.get("current_call_price_per_min") or 0.0)
+        tts_rate_1k = float(p.get("current_tts_price_per_1k_chars") or 0.0)
+        stt_rate = float(p.get("current_stt_price_per_min") or 0.0)
+
+        raw_power = p.get("power")
+        try:
+            power = int(raw_power) if raw_power is not None else _infer_power_from_rate(call_rate)
+        except (TypeError, ValueError):
+            power = _infer_power_from_rate(call_rate)
+        power = max(1, min(5, power))
+
+        friendly = _PUBLIC_FRIENDLY_COPY.get(code.lower(), {})
+        raw_name = str(p.get("display_name") or "").strip()
+        sanitized_name = _sanitize_public_text(raw_name, "")
+        if not sanitized_name or sanitized_name.lower() in ("vozlab", "vozlab local"):
+            name = friendly.get("name") or f"VozLab Nivel {power}"
+        elif friendly and _SENSITIVE_TERMS_RE.search(raw_name):
+            name = friendly["name"]
+        else:
+            name = sanitized_name
+
+        raw_tier = str(p.get("tier_label") or "").strip()
+        if friendly and _SENSITIVE_TERMS_RE.search(raw_tier):
+            tier = friendly["tier"]
+        else:
+            tier = _sanitize_public_text(raw_tier, friendly.get("tier") or f"Nivel {power} · Producción")
+
+        raw_desc = str(p.get("description") or "").strip()
+        if friendly and _SENSITIVE_TERMS_RE.search(raw_desc):
+            purpose = friendly["purpose"]
+        else:
+            purpose = _sanitize_public_text(
+                raw_desc,
+                friendly.get("purpose") or "Perfil de voz conversacional listo para producción y llamadas en tiempo real.",
+            )
+
+        accent_raw = p.get("accent_hex")
+        accent_hex = str(accent_raw).strip() if accent_raw and re.match(r"^#[0-9a-fA-F]{6}$", str(accent_raw).strip()) else None
+
+        sample_text = f"Hola, soy {name}. {purpose}"
+        items.append(
+            {
+                "code": code,
+                "name": name,
+                "tier": tier,
+                "purpose": purpose,
+                "power": power,
+                "call_rate": round(call_rate, 6),
+                "tts_rate_1k": round(tts_rate_1k, 6),
+                "stt_rate": round(stt_rate, 6),
+                "accent_hex": accent_hex,
+                "preview_url": f"/api/public/profiles/{code}/preview",
+                "sample_text": sample_text,
+                "_sort": int(p.get("sort_order") or 99),
+            }
+        )
+
+    items.sort(key=lambda x: (x["power"], x["call_rate"], x["_sort"], x["name"].lower()))
+    for item in items:
+        item.pop("_sort", None)
+    return items
 
 
 def _provider_readiness(cfg: dict[str, Any]) -> dict[str, Any]:
@@ -166,6 +319,52 @@ async def legacy_login_redirect() -> RedirectResponse:
     return RedirectResponse(url="/login", status_code=status.HTTP_302_FOUND)
 
 
+@router.get("/api/public/profiles")
+async def public_showcase_profiles(request: Request) -> dict[str, Any]:
+    """Unauthenticated sanitized catalog of active voice profiles for /login showcase."""
+    return {
+        "public_base_url": _public_base_url(request),
+        "updated_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "profiles": _build_public_showcase_profiles(request),
+    }
+
+
+@router.get("/api/public/profiles/{code}/preview")
+async def public_profile_preview_audio(code: str, request: Request):
+    """Serve cached static audio preview for an active profile without exposing paid synthesis."""
+    clean_code = (code or "").strip()
+    if not _SAFE_CODE_RE.match(clean_code):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Perfil no encontrado.")
+
+    profile = request.app.state.platform_store.get_profile(clean_code)
+    if not profile or not profile.get("is_active", True):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Perfil no disponible.")
+
+    previews_dir = Path(request.app.state.settings.data_dir) / "previews"
+    media_map = {
+        ".mp3": "audio/mpeg",
+        ".ogg": "audio/ogg",
+        ".wav": "audio/wav",
+    }
+    for ext, media_type in media_map.items():
+        candidate = (previews_dir / f"{clean_code}{ext}").resolve()
+        try:
+            candidate.relative_to(previews_dir.resolve())
+        except ValueError:
+            continue
+        if candidate.is_file():
+            return FileResponse(
+                path=str(candidate),
+                media_type=media_type,
+                headers={"Cache-Control": "public, max-age=3600"},
+            )
+
+    raise HTTPException(
+        status_code=status.HTTP_404_NOT_FOUND,
+        detail="Muestra de audio no cacheada para este perfil.",
+    )
+
+
 @router.get("/login", response_class=HTMLResponse, include_in_schema=False)
 async def login_page(
     request: Request,
@@ -181,6 +380,7 @@ async def login_page(
             "error": "",
             "public_base_url": _public_base_url(request),
             "version": __version__,
+            "initial_profiles": _build_public_showcase_profiles(request),
         },
     )
 
@@ -228,6 +428,7 @@ async def developer_docs_page(
 
 @router.post("/api/admin/auth/login")
 async def api_admin_login(
+    request: Request,
     payload: JsonLoginPayload,
     store: EncryptedConfigStore = Depends(get_store_from_request),
 ) -> JSONResponse:
@@ -244,6 +445,7 @@ async def api_admin_login(
         value=session_token,
         httponly=True,
         samesite="lax",
+        secure=_is_secure_request(request),
         max_age=SESSION_MAX_AGE_SECONDS,
     )
     return response
@@ -277,6 +479,7 @@ async def legacy_login_submit(
         value=session_token,
         httponly=True,
         samesite="lax",
+        secure=_is_secure_request(request),
         max_age=SESSION_MAX_AGE_SECONDS,
     )
     return response
