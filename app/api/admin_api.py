@@ -651,9 +651,23 @@ async def admin_add_ledger(
 async def admin_billing_statement(
     request: Request,
     api_key_id: int | None = Query(default=None),
+    agent_id: str = Query(default=""),
+    profile_id: str = Query(default=""),
+    event_type: str = Query(default=""),
+    status_filter: str = Query(default="", alias="status"),
+    date_from: str = Query(default=""),
+    date_to: str = Query(default=""),
     _: str = Depends(require_admin_api),
 ) -> dict[str, Any]:
-    statement = request.app.state.platform_store.billing_statement(api_key_id=api_key_id)
+    statement = request.app.state.platform_store.billing_statement(
+        api_key_id=api_key_id,
+        agent_id=agent_id,
+        profile_id=profile_id,
+        event_type=event_type,
+        status=status_filter,
+        date_from=date_from,
+        date_to=date_to,
+    )
     return {"ok": True, "statement": statement}
 
 
@@ -661,9 +675,24 @@ async def admin_billing_statement(
 async def admin_billing_export_csv(
     request: Request,
     api_key_id: int | None = Query(default=None),
+    agent_id: str = Query(default=""),
+    profile_id: str = Query(default=""),
+    event_type: str = Query(default=""),
+    status_filter: str = Query(default="", alias="status"),
+    date_from: str = Query(default=""),
+    date_to: str = Query(default=""),
     _: str = Depends(require_admin_api),
 ) -> StreamingResponse:
-    logs = request.app.state.platform_store.list_usage_logs(limit=500, api_key_id=api_key_id)
+    logs = request.app.state.platform_store.list_usage_logs(
+        limit=500,
+        api_key_id=api_key_id,
+        agent_id=agent_id,
+        profile_id=profile_id,
+        event_type=event_type,
+        status=status_filter,
+        date_from=date_from,
+        date_to=date_to,
+    )
     buf = io.StringIO()
     writer = csv.writer(buf)
     writer.writerow(
