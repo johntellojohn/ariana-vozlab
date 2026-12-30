@@ -1,5 +1,6 @@
 <!doctype html>
 <html lang="es" data-theme="dark">
+
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -7,6 +8,7 @@
   <link rel="icon" type="image/png" href="/static/images/arifavicon.png?v={{ version }}" />
   <link rel="stylesheet" href="/static/vozlab_showcase.css?v={{ version }}" />
 </head>
+
 <body>
   <canvas id="dotCanvas" class="vl-dot-canvas" aria-hidden="true"></canvas>
   <div class="vl-ambient-glow" aria-hidden="true"></div>
@@ -22,18 +24,24 @@
       </a>
 
       <div class="vl-top-actions">
-        <button type="button" id="themeToggleBtn" class="vl-icon-btn" title="Cambiar tema Oscuro / Claro" aria-label="Cambiar tema">
-          <svg id="iconSun" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <button type="button" id="themeToggleBtn" class="vl-icon-btn" title="Cambiar tema Oscuro / Claro"
+          aria-label="Cambiar tema">
+          <svg id="iconSun" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+            stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <circle cx="12" cy="12" r="4"></circle>
-            <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"></path>
+            <path
+              d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41">
+            </path>
           </svg>
-          <svg id="iconMoon" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="display:none;">
+          <svg id="iconMoon" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+            stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="display:none;">
             <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path>
           </svg>
         </button>
 
         <button type="button" id="openLoginBtn" class="vl-btn-login">
-          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+            stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <rect x="3" y="11" width="18" height="11" rx="2"></rect>
             <path d="M7 11V7a5 5 0 0 1 10 0v4"></path>
           </svg>
@@ -50,7 +58,6 @@
           <span>Escaparate Acústico en Vivo</span>
         </div>
         <h1>Explora las voces de Ariana VozLab</h1>
-        <p>Arrastra el cursor dentro de la esfera central para interactuar con el vapor en vivo.</p>
       </div>
 
       <!-- 5-Position Vapor Sphere Carousel -->
@@ -77,12 +84,13 @@
         </div>
       </section>
 
-      <div class="vl-drag-hint">Usa flechas &larr; &rarr;, clics laterales o arrastra el cursor sobre la esfera</div>
+
 
       <!-- Prev / Active Title / Next -->
       <div class="vl-switcher">
         <button type="button" id="prevBtn" class="vl-arrow-btn" aria-label="Perfil anterior">
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"
+            stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <polyline points="15 18 9 12 15 6"></polyline>
           </svg>
         </button>
@@ -93,7 +101,8 @@
         </div>
 
         <button type="button" id="nextBtn" class="vl-arrow-btn" aria-label="Siguiente perfil">
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"
+            stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <polyline points="9 18 15 12 9 6"></polyline>
           </svg>
         </button>
@@ -110,14 +119,16 @@
     <footer class="vl-dock-wrap">
       <nav class="vl-dock" aria-label="Accesos del ecosistema">
         <a class="vl-dock-item" href="/docs">
-          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+            stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"></path>
             <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"></path>
           </svg>
           <span>Documentación API</span>
         </a>
         <a class="vl-dock-item" href="/docs#profiles">
-          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+            stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3z"></path>
             <path d="M19 10v2a7 7 0 0 1-14 0v-2"></path>
             <line x1="12" y1="19" x2="12" y2="22"></line>
@@ -125,7 +136,8 @@
           <span>Perfiles y Tarifas</span>
         </a>
         <a class="vl-dock-item" href="/docs#eva">
-          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+            stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="M12 22v-5"></path>
             <path d="M9 8V2"></path>
             <path d="M15 8V2"></path>
@@ -134,7 +146,8 @@
           <span>Conectar EVA</span>
         </a>
         <a class="vl-dock-item" href="/swagger">
-          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+            stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <polyline points="16 18 22 12 16 6"></polyline>
             <polyline points="8 6 2 12 8 18"></polyline>
           </svg>
@@ -145,10 +158,13 @@
   </div>
 
   <!-- Floating Glassmorphic Admin Login Modal -->
-  <div id="loginModal" class="vl-modal-backdrop{% if error %} open{% endif %}" aria-hidden="{% if error %}false{% else %}true{% endif %}" role="dialog" aria-modal="true" aria-labelledby="loginModalTitle">
+  <div id="loginModal" class="vl-modal-backdrop{% if error %} open{% endif %}"
+    aria-hidden="{% if error %}false{% else %}true{% endif %}" role="dialog" aria-modal="true"
+    aria-labelledby="loginModalTitle">
     <div class="vl-modal">
       <button type="button" class="vl-modal-close" data-close-modal="loginModal" aria-label="Cerrar">
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"
+          stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <line x1="18" y1="6" x2="6" y2="18"></line>
           <line x1="6" y1="6" x2="18" y2="18"></line>
         </svg>
@@ -156,28 +172,32 @@
 
       <div class="vl-modal-head">
         <span class="vl-lock-badge">
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"
+            stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <rect x="3" y="11" width="18" height="11" rx="2"></rect>
             <path d="M7 11V7a5 5 0 0 1 10 0v4"></path>
           </svg>
         </span>
         <h2 id="loginModalTitle">Iniciar sesión</h2>
       </div>
-      <p class="vl-modal-sub">Accede a la consola administrativa de Ariana VozLab para gestionar perfiles, tarifas históricas, API Keys y llamadas en vivo.</p>
+      <p class="vl-modal-sub">Accede a la consola administrativa de Ariana VozLab para gestionar perfiles, tarifas
+        históricas, API Keys y llamadas en vivo.</p>
 
       <form id="loginForm" class="vl-form">
         <div class="vl-field">
           <label for="identifier">Usuario administrador</label>
-          <input id="identifier" class="vl-neu-input" type="text" placeholder="admin" autocomplete="username" required />
+          <input id="identifier" class="vl-neu-input" type="text" placeholder="admin" autocomplete="username"
+            required />
         </div>
         <div class="vl-field">
           <label for="password">Contraseña</label>
-          <input id="password" class="vl-neu-input" type="password" placeholder="••••••••" autocomplete="current-password" required />
+          <input id="password" class="vl-neu-input" type="password" placeholder="••••••••"
+            autocomplete="current-password" required />
         </div>
         <button id="loginBtn" class="vl-submit-btn" type="submit">Continuar</button>
       </form>
 
-      <div id="loginError" class="vl-login-error" {% if error %}style="display:block;"{% endif %}>{{ error }}</div>
+      <div id="loginError" class="vl-login-error" {% if error %}style="display:block;" {% endif %}>{{ error }}</div>
 
       <div class="vl-modal-foot">
         ¿Eres cliente? <a href="/portal/login">Ir al Portal</a>
@@ -193,4 +213,5 @@
   </script>
   <script src="/static/vozlab_showcase.js?v={{ version }}"></script>
 </body>
+
 </html>

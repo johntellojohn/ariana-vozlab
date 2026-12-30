@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Ariana VozLab Platform — Consola</title>
-  <link rel="stylesheet" href="/static/styles.css" />
+  <link rel="stylesheet" href="/static/styles.css?v={{ version }}-bill2" />
 </head>
 <body>
   <div class="app-shell">
@@ -213,82 +213,24 @@
           </div>
         </div>
 
-        <div class="card billing-filter-card">
-          <div class="billing-presets-row">
-            <span class="billing-presets-label">Rango rápido:</span>
-            <div class="range-pills" id="billDatePresets">
-              <button type="button" class="range-pill" data-preset="today">Hoy</button>
-              <button type="button" class="range-pill" data-preset="7d">7d</button>
-              <button type="button" class="range-pill" data-preset="30d">30d</button>
-              <button type="button" class="range-pill" data-preset="month">Este mes</button>
-              <button type="button" class="range-pill active" data-preset="all">Todo</button>
+        <div class="card" style="margin-bottom:16px; display:flex; gap:12px; flex-wrap:wrap; align-items:end;">
+          <div class="field" style="min-width:260px;">
+            <label for="billKeySearch">Cliente / API Key</label>
+            <input type="hidden" id="billKeySelect" value="" />
+            <div class="combo-wrap" id="billKeyCombo">
+              <input
+                type="text"
+                id="billKeySearch"
+                class="input combo-input"
+                placeholder="Todos los clientes"
+                autocomplete="off"
+              />
+              <button type="button" id="billKeyClearBtn" class="combo-clear hidden" title="Quitar cliente" aria-label="Quitar cliente">×</button>
+              <span class="combo-caret" aria-hidden="true">▾</span>
+              <div id="billKeyDropdown" class="combo-dropdown hidden" role="listbox"></div>
             </div>
           </div>
-
-          <div class="billing-filters-grid">
-            <div class="field billing-combo-field">
-              <label for="billKeySearch">Cliente / API Key</label>
-              <input type="hidden" id="billKeySelect" value="" />
-              <div class="combo-wrap" id="billKeyCombo">
-                <input
-                  type="text"
-                  id="billKeySearch"
-                  class="input combo-input"
-                  placeholder="Buscar cliente o token..."
-                  autocomplete="off"
-                />
-                <button type="button" id="billKeyClearBtn" class="combo-clear hidden" title="Quitar cliente" aria-label="Quitar cliente">×</button>
-                <span class="combo-caret" aria-hidden="true">▾</span>
-                <div id="billKeyDropdown" class="combo-dropdown hidden" role="listbox"></div>
-              </div>
-            </div>
-
-            <div class="field">
-              <label for="billAgentFilter">Agente IA</label>
-              <select id="billAgentFilter" class="select" onchange="loadBilling()">
-                <option value="">Todos los agentes</option>
-              </select>
-            </div>
-
-            <div class="field">
-              <label for="billProfileFilter">Perfil de voz</label>
-              <select id="billProfileFilter" class="select" onchange="loadBilling()">
-                <option value="">Todos los perfiles</option>
-              </select>
-            </div>
-
-            <div class="field">
-              <label for="billEventFilter">Servicio</label>
-              <select id="billEventFilter" class="select" onchange="loadBilling()">
-                <option value="">Todos los servicios</option>
-              </select>
-            </div>
-
-            <div class="field">
-              <label for="billStatusFilter">Estado</label>
-              <select id="billStatusFilter" class="select" onchange="loadBilling()">
-                <option value="">Todos</option>
-                <option value="ok">Exitosos (ok)</option>
-                <option value="error">Con error</option>
-              </select>
-            </div>
-
-            <div class="field">
-              <label for="billDateFrom">Desde</label>
-              <input type="date" id="billDateFrom" class="input" onchange="onBillingDateInput()" />
-            </div>
-
-            <div class="field">
-              <label for="billDateTo">Hasta</label>
-              <input type="date" id="billDateTo" class="input" onchange="onBillingDateInput()" />
-            </div>
-
-            <div class="billing-filter-actions">
-              <button type="button" class="btn btn-primary" onclick="loadBilling()">Consultar</button>
-            </div>
-          </div>
-
-          <div id="billActiveChips" class="filter-chips-bar hidden"></div>
+          <button type="button" class="btn btn-primary" onclick="loadBilling()">Consultar</button>
         </div>
 
         <div class="kpi-grid" style="grid-template-columns:repeat(4, minmax(0, 1fr));">
@@ -777,6 +719,6 @@
   <script>
     window.VOZLAB_PUBLIC_URL = {{ public_base_url | tojson }};
   </script>
-  <script src="/static/app.js"></script>
+  <script src="/static/app.js?v={{ version }}-bill2"></script>
 </body>
 </html>
