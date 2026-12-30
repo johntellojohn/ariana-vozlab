@@ -859,9 +859,13 @@ class VoicePlatformStore:
         *,
         limit: int = 120,
         api_key_id: int | None = None,
+        agent_id: str = "",
+        profile_id: str = "",
         event_type: str = "",
         status: str = "",
         tenant: str = "",
+        date_from: str = "",
+        date_to: str = "",
     ) -> list[dict[str, Any]]:
         safe_limit = max(1, min(500, int(limit)))
         clauses: list[str] = []
@@ -869,6 +873,12 @@ class VoicePlatformStore:
         if api_key_id is not None:
             clauses.append("api_key_id = ?")
             params.append(int(api_key_id))
+        if agent_id.strip():
+            clauses.append("agent_id = ?")
+            params.append(agent_id.strip())
+        if profile_id.strip():
+            clauses.append("profile_id = ?")
+            params.append(profile_id.strip())
         if event_type.strip():
             clauses.append("event_type = ?")
             params.append(event_type.strip())
@@ -878,6 +888,12 @@ class VoicePlatformStore:
         if tenant.strip():
             clauses.append("tenant LIKE ?")
             params.append(f"%{tenant.strip()}%")
+        if date_from.strip():
+            clauses.append("created_at >= ?")
+            params.append(f"{date_from.strip()[:10]}T00:00:00")
+        if date_to.strip():
+            clauses.append("created_at <= ?")
+            params.append(f"{date_to.strip()[:10]}T23:59:59.999999")
         where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
         params.append(safe_limit)
         with self._lock, self._connect() as conn:
@@ -887,13 +903,56 @@ class VoicePlatformStore:
             ).fetchall()
             return [dict(r) for r in rows]
 
-    def billing_statement(self, *, api_key_id: int | None = None) -> dict[str, Any]:
+    def billing_statement(
+        self,
+        *,
+        api_key_id: int | None = None,
+        agent_id: str = "",
+        profile_id: str = "",
+        event_type: str = "",
+        status: str = "",
+        date_from: str = "",
+        date_to: str = "",
+    ) -> dict[str, Any]:
         with self._lock, self._connect() as conn:
             key_clause = "WHERE id = ?" if api_key_id is not None else ""
             key_params = [int(api_key_id)] if api_key_id is not None else []
             keys = [self._format_key(r) for r in conn.execute(f"SELECT * FROM voice_api_keys {key_clause} ORDER BY id DESC", key_params).fetchall()]
 
-            usage_clause = "WHERE api_key_id = ?" if api_key_id is not None else ""
+            usage_clauses: list[str] = []
+            usage_params: list[Any] = []
+            if api_key_id is not None:
+                usage_clauses.append("api_key_id = ?")
+                usage_params.append(int(api_key_id))
+            if agent_id.strip():
+                usage_clauses.append("agent_id = ?")
+                usage_params.append(agent_id.strip())
+            if profile_id.strip():
+                usage_clauses.append("profile_id = ?")
+                usage_params.append(profile_id.strip())
+            if event_type.strip():
+                usage_clauses.append("event_type = ?")
+                usage_params.append(event_type.strip())
+            if status.strip():
+                usage_clauses.append("status = ?")
+                usage_params.append(status.strip())
+            if date_from.strip():
+                usage_clauses.append("created_at >= ?")
+                usage_params.append(f"{date_from.strip()[:10]}T00:00:00")
+            if date_to.strip():
+                usage_clauses.append("created_at <= ?")
+                usage_params.append(f"{date_to.strip()[:10]}T23:59:59.999999")
+            usage_where = f"WHERE {' AND '.join(usage_clauses)}" if usage_clauses else ""
+
+            has_usage_filters = any([
+                agent_id.strip(),
+                profile_id.strip(),
+                event_type.strip(),
+                status.strip(),
+                date_from.strip(),
+                date_to.strip(),
+            ])
+
             by_profile = [
                 dict(r)
                 for r in conn.execute(
@@ -906,13 +965,69 @@ class VoicePlatformStore:
                         SUM(tts_chars) AS tts_chars,
                         ROUND(SUM(cost_usd), 6) AS cost_usd
                     FROM voice_usage_logs
-                    {usage_clause}
+                    {usage_where}
                     GROUP BY profile_id, event_type
                     ORDER BY cost_usd DESC
                     """,
-                    key_params,
+                    usage_params,
                 ).fetchall()
             ]
+
+            totals_row = conn.execute(
+                f"""
+                SELECT
+                    COUNT(*) AS events,
+                    ROUND(COALESCE(SUM(duration_seconds), 0.0) / 60.0, 2) AS minutes,
+                    COALESCE(SUM(tts_chars), 0) AS tts_chars,
+                    ROUND(COALESCE(SUM(cost_usd), 0.0), 6) AS cost_usd
+                FROM voice_usage_logs
+                {usage_where}
+                """,
+                usage_params,
+            ).fetchone()
+            filtered_totals = dict(totals_row) if totals_row else {
+                "events": 0,
+                "minutes": 0.0,
+                "tts_chars": 0,
+                "cost_usd": 0.0,
+            }
+
+            opt_clause = "AND api_key_id = ?" if api_key_id is not None else ""
+            opt_params = [int(api_key_id)] if api_key_id is not None else []
+            agents = [
+                str(r[0])
+                for r in conn.execute(
+                    f"SELECT DISTINCT agent_id FROM voice_usage_logs WHERE agent_id IS NOT NULL AND TRIM(agent_id) != '' {opt_clause} ORDER BY agent_id ASC",
+                    opt_params,
+                ).fetchall()
+            ]
+            profiles_opts = [
+                str(r[0])
+                for r in conn.execute(
+                    f"SELECT DISTINCT profile_id FROM voice_usage_logs WHERE profile_id IS NOT NULL AND TRIM(profile_id) != '' {opt_clause} ORDER BY profile_id ASC",
+                    opt_params,
+                ).fetchall()
+            ]
+            event_types_opts = [
+                str(r[0])
+                for r in conn.execute(
+                    f"SELECT DISTINCT event_type FROM voice_usage_logs WHERE event_type IS NOT NULL AND TRIM(event_type) != '' {opt_clause} ORDER BY event_type ASC",
+                    opt_params,
+                ).fetchall()
+            ]
+
+            ledger_clauses: list[str] = []
+            ledger_params: list[Any] = []
+            if api_key_id is not None:
+                ledger_clauses.append("l.api_key_id = ?")
+                ledger_params.append(int(api_key_id))
+            if date_from.strip():
+                ledger_clauses.append("l.created_at >= ?")
+                ledger_params.append(f"{date_from.strip()[:10]}T00:00:00")
+            if date_to.strip():
+                ledger_clauses.append("l.created_at <= ?")
+                ledger_params.append(f"{date_to.strip()[:10]}T23:59:59.999999")
+            ledger_where = f"WHERE {' AND '.join(ledger_clauses)}" if ledger_clauses else ""
 
             ledger = [
                 dict(r)
@@ -921,10 +1036,10 @@ class VoicePlatformStore:
                     SELECT l.*, k.name AS api_key_name
                     FROM voice_ledger_entries l
                     LEFT JOIN voice_api_keys k ON k.id = l.api_key_id
-                    {"WHERE l.api_key_id = ?" if api_key_id is not None else ""}
+                    {ledger_where}
                     ORDER BY l.id DESC LIMIT 100
                     """,
-                    key_params,
+                    ledger_params,
                 ).fetchall()
             ]
 
@@ -946,4 +1061,11 @@ class VoicePlatformStore:
                 "keys": enriched_keys,
                 "by_profile": by_profile,
                 "ledger": ledger,
+                "filtered_totals": filtered_totals,
+                "has_usage_filters": has_usage_filters,
+                "filter_options": {
+                    "agents": agents,
+                    "profiles": profiles_opts,
+                    "event_types": event_types_opts,
+                },
             }
